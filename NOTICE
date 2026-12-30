@@ -1,0 +1,68 @@
+Folia Space — Copyright, Attribution & Modification Notice (GNU AGPL-3.0 §5/§6)
+================================================================================
+
+Folia Space is a spatial computing derivative work for PICO OS 6 (PICO Space Pro),
+licensed under the GNU Affero General Public License v3.0 (see ./LICENSE).
+
+1. Upstream Project & Copyright
+-------------------------------
+- Upstream Project : Folia (folia-major)
+- Upstream Repo    : https://github.com/chthollyphile/folia-major
+- Upstream Authors : chthollyphile and folia-major contributors
+- Upstream License : GNU Affero General Public License v3.0 (AGPL-3.0)
+- Exact Base Commit: a5e21ea224109b714782c855e3498c132630b546
+                     (main branch, 2026-12-25, package.json version 0.8.4)
+
+2. Embedded Web Runtime Corresponding Source & Reproducible Build
+-----------------------------------------------------------------
+The web visualizer runtime under `app/src/main/assets/folia/` was built directly
+from unmodified upstream `folia-major` source at commit
+`a5e21ea224109b714782c855e3498c132630b546`:
+
+  git clone https://github.com/chthollyphile/folia-major.git
+  cd folia-major
+  git checkout a5e21ea224109b714782c855e3498c132630b546
+  npm install
+  npx vite build --base=./
+
+Only two transparent, unminified post-build additions were made inside
+`app/src/main/assets/folia/` to bridge Android WebViewAssetLoader with the native
+PICO OS 6 SpatialUI host:
+  1. Added `app/src/main/assets/folia/folia-spatial-bridge.js` (EventSource
+     `/obs/events` shim, monotonic clock slew filter, high-DPI
+     `devicePixelRatio` preservation, single-WebGL transition wrapper, and
+     Service Worker no-op).
+  2. Inserted `<script src="./folia-spatial-bridge.js"></script>` at the start
+     of `<head>` in `app/src/main/assets/folia/index.html`.
+
+3. Summary of Derivative Modifications & Dates (AGPL-3.0 §5a)
+-------------------------------------------------------------
+- 2026-12-26: Initial Android/Kotlin PICO OS 6 SpatialUI host port; embedded
+              `folia-major` web visualizer core via `WebViewAssetLoader` and
+              `folia-spatial-bridge.js`; ported `12x8` Bravais Mondrian wall
+              templates, `QRC` / `KRC` / `YRC` / `TTML` lyric parsers, and
+              neutral source + Folium mod architecture.
+- 2026-12-27: Added native OpenGL ES 3.0 / AGSL fluid backdrops, 3-plane XR
+              stereo midground layers, 2048-point real-time audio FFT pipeline,
+              borderless transparent companion lyrics window, and PC Folia
+              Stage LAN bridge (`tools/folia-lan-bridge.mjs`).
+- 2026-12-28: Added Porcelain Light & Smoked-Obsidian Dark dual theme, 100x
+              zero-recomposition `BravaisIceSkate` canvas engine, 3D Display P3
+              spatial launcher icon, official `zh-CN` 18-mode name alignment,
+              and `Monet` / `Claddagh` / `Partita` / `Tempera` visual parity
+              refinements.
+- 2026-12-29: Added this `NOTICE` file and explicit AGPL-3.0 corresponding
+              source & build documentation in `README.md`.
+- 2026-12-30: Added official Folium community mod marketplace integration
+              (`folium-compound`) with `folium.registries.tunings` bridge
+              (supporting `K3Panel`), finite wall mode, 5-band audio EQ,
+              playback speed & fade controls, and song notes.
+
+4. Third-Party Open-Source Components & Font Licenses
+-----------------------------------------------------
+- Open-source pixel fonts bundled for the Tune visualizer (Ark Pixel Font,
+  BoutiqueBitmap9x9, Fusion Pixel Font, Galmuri) retain their full SIL Open
+  Font License 1.1 texts under `app/src/main/assets/folia/licenses/tune/`.
+- Upstream third-party libraries (PixiJS, Three.js, @paper-design/shaders, etc.)
+  and Android libraries (OkHttp, ZXing Core, AndroidX WebKit) retain their
+  respective open-source licenses.

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folia Space A3 ("晨曦冰蓝黑胶暗纹") dimensional stacked "F" logo -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Crisp white outer rim halo -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M144,24 L368,24 A120,120 0 0,1 488,144 L488,368 A120,120 0 0,1 368,488 L144,488 A120,120 0 0,1 24,368 L24,144 A120,120 0 0,1 144,24 Z" />
+    <!-- Bright daybreak ice-blue outer base -->
+    <path
+        android:fillColor="#D8EAFC"
+        android:pathData="M148,38 L364,38 A110,110 0 0,1 474,148 L474,364 A110,110 0 0,1 364,474 L148,474 A110,110 0 0,1 38,364 L38,148 A110,110 0 0,1 148,38 Z" />
+    <!-- Subtle concentric vinyl disc groove rings -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="6"
+        android:pathData="M256,78 A178,178 0 1,1 255.9,78 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#5C92DC"
+        android:strokeAlpha="0.28"
+        android:strokeWidth="5"
+        android:pathData="M256,98 A158,158 0 1,1 255.9,98 Z" />
+    <!-- 3D extruded azure-cobalt glass slab shadow edge -->
+    <path
+        android:fillColor="#1A62CC"
+        android:pathData="M180,98 L342,98 A82,82 0 0,1 424,180 L424,342 A82,82 0 0,1 342,424 L180,424 A82,82 0 0,1 98,342 L98,180 A82,82 0 0,1 180,98 Z" />
+    <!-- Front luminous azure-cobalt glass midplane -->
+    <path
+        android:fillColor="#2F84F0"
+        android:pathData="M174,88 L334,88 A82,82 0 0,1 416,170 L416,332 A82,82 0 0,1 334,414 L174,414 A82,82 0 0,1 92,332 L92,170 A82,82 0 0,1 174,88 Z" />
+    <!-- Soft inner specular rim on the glass slab -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.72"
+        android:strokeWidth="8"
+        android:pathData="M174,94 L334,94 A76,76 0 0,1 410,170 L410,332 A76,76 0 0,1 334,408 L174,408 A76,76 0 0,1 98,332 L98,170 A76,76 0 0,1 174,94 Z" />
+    <!-- 3D extruded lower-right chamfers behind the 4 "F" blocks -->
+    <path
+        android:fillColor="#9CCBFF"
+        android:pathData="M178,128 L232,128 A9,9 0 0,1 241,137 L241,243 A9,9 0 0,1 232,252 L178,252 A9,9 0 0,1 169,243 L169,137 A9,9 0 0,1 178,128 Z" />
+    <path
+        android:fillColor="#9CCBFF"
+        android:pathData="M259,128 L358,128 A9,9 0 0,1 367,137 L367,185 A9,9 0 0,1 358,194 L259,194 A9,9 0 0,1 250,185 L250,137 A9,9 0 0,1 259,128 Z" />
+    <path
+        android:fillColor="#9CCBFF"
+        android:pathData="M178,262 L320,262 A9,9 0 0,1 329,271 L329,317 A9,9 0 0,1 320,326 L178,326 A9,9 0 0,1 169,317 L169,271 A9,9 0 0,1 178,262 Z" />
+    <path
+        android:fillColor="#9CCBFF"
+        android:pathData="M178,336 L232,336 A9,9 0 0,1 241,345 L241,390 A9,9 0 0,1 232,399 L178,399 A9,9 0 0,1 169,390 L169,345 A9,9 0 0,1 178,336 Z" />
+    <!-- Iconic crisp white front 4-block "F" -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M171,120 L225,120 A9,9 0 0,1 234,129 L234,235 A9,9 0 0,1 225,244 L171,244 A9,9 0 0,1 162,235 L162,129 A9,9 0 0,1 171,120 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M252,120 L351,120 A9,9 0 0,1 360,129 L360,177 A9,9 0 0,1 351,186 L252,186 A9,9 0 0,1 243,177 L243,129 A9,9 0 0,1 252,120 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M171,254 L313,254 A9,9 0 0,1 322,263 L322,309 A9,9 0 0,1 313,318 L171,318 A9,9 0 0,1 162,309 L162,263 A9,9 0 0,1 171,254 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M171,328 L225,328 A9,9 0 0,1 234,337 L234,382 A9,9 0 0,1 225,391 L171,391 A9,9 0 0,1 162,382 L162,337 A9,9 0 0,1 171,328 Z" />
+</vector>

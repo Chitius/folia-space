@@ -1,0 +1,46 @@
+# PICO Vibe Lab release configuration (Folia Space V0.1.0)
+
+app:
+  name: "Folia Space"
+  slogan: "悬浮于现实空间的无界海报墙与立体逐字歌词舞台"
+  description: |
+    Folia Space 是一款专为 PICO Space Pro（PICO OS 6）打造的混合现实空间音乐伴侣，源自开源项目 Folia（AGPL-3.0）并针对空间交互深度重构。
+
+    核心体验：
+    • 无界布拉维海报瓷砖墙：支持 90Hz 顺滑滑动、惯性滑行、有限/无限模式与凝视重排，进入歌单时呈现 -4° 编排竖脊与翻转过渡。
+    • 四平面立体歌词舞台：内置 18 种艺术歌词视觉引擎（莫奈、绘光、时计、浮名、云阶等）与 5 种封面驱动动态流体背景，实现音频 FFT 律动与精准逐字节拍同步。
+    • 共享空间透明悬浮歌词：可独立悬浮于任意系统窗口前，支持手势与手柄便捷控制、一键隐藏控制栏与主题亮暗自适应。
+    • 多源融合与扩展生态：开箱支持本地头显音乐、酷狗音乐、QQ 音乐、Navidrome / OpenSubsonic 与桌面 Folia 桥接，并提供音频均衡器、单曲笔记及可选社区模组扩展能力。
+  tags:
+    - vibelab_server_vibe_app_tag_media_entertainment
+  category: "application"
+  icon: "assets/icon.jpg"
+  landscape: "assets/landscape.png"
+  detail_images:
+    - "assets/detail-1.png"
+    - "assets/detail-2.png"
+    - "assets/detail-3.png"
+    - "assets/detail-4.png"
+    - "assets/detail-5.png"
+  videos: []
+
+version:
+  name: "V0.1.0"
+  notes: |
+    Folia Space V0.1.0 首个公开预览版：
+    1. 实现 PICO OS 6 共享空间无界/有限海报瓷砖墙、6×6 凝视重排与 -4° 歌单竖脊动效，支持亮暗双主题与液态玻璃浮层控制条。
+    2. 内置 18 种艺术歌词特效与 5 种封面动态背景，支持空间立体分层、实时 2048 点音频 FFT 与逐字节拍同步。
+    3. 支持共享空间透明悬浮歌词独立窗口，可与系统内其他窗口并行悬浮使用。
+    4. 集成统一效果面板（含样式缩略图预览与单样式专属调节项）、单曲笔记、均衡器与声场增强、曲库备份恢复及可选模组扩展框架。
+
+build:
+  repo_url: "https://github.com/Chitius/folia-space"
+  repo_visibility: "public"
+  tech_stack: "android_spatial"
+  ai_tool: "Antigravity"
+  ai_model: "Gemini Neon"
+  features:
+    - hand_tracking
+    - mixed_reality
+    - controller_support
+  teammates: []

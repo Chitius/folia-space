@@ -1,0 +1,1 @@
+import{g as e}from"./preload-helper-DaQKm788.js";import{Ol as t}from"./lucide-icons-Cx1htbi-.js";import{Nc as n}from"./noLyricLines-BYn9Avci.js";import{n as r,q as i}from"./proxy-xXCiG-Mc.js";var a=e(t(),1);function o(e){let t=i(()=>n(e)),{isStatic:o}=(0,a.useContext)(r);if(o){let[,n]=(0,a.useState)(e);(0,a.useEffect)(()=>t.on(`change`,n),[])}return t}export{o as t};

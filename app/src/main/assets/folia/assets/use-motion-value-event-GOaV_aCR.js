@@ -1,0 +1,1 @@
+import{g as e}from"./preload-helper-DaQKm788.js";import{Ol as t}from"./lucide-icons-Cx1htbi-.js";var n=e(t(),1);function r(e,t,r){(0,n.useInsertionEffect)(()=>e.on(t,r),[e,t,r])}export{r as t};

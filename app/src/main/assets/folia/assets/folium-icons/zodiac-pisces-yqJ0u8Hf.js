@@ -1,0 +1,1 @@
+import{Dl as e}from"../lucide-icons-Cx1htbi-.js";var t={name:`zodiac-pisces`,size:24,node:[[`path`,{d:`M19 21a15 15 0 0 1 0-18`,key:`br2vug`}],[`path`,{d:`M20 12H4`,key:`1mtusc`}],[`path`,{d:`M5 3a15 15 0 0 1 0 18`,key:`1w7hae`}]]};t.node;var n=e(t);export{t as __iconData,n as default};

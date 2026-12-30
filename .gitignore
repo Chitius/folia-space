@@ -1,0 +1,53 @@
+# Gradle & Kotlin build outputs
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Local SDK & IDE configuration
+local.properties
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Android Studio / Native / Profiling artifacts
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+output.json
+app/release/
+
+# Signing keys & secrets (never commit!)
+*.jks
+*.keystore
+*.pem
+*.p12
+google-services.json
+
+# Local Agent, PICO CLI & scratch workspaces
+.agents/
+.claude/
+.cursor/
+.scratch/
+.pico/
+.pico-env.json
+GEMINI.md
+CLAUDE.md
+PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md
+performance-check/
+
+# Local VibeLab publishing assets workspace (not app/src/main/assets/)
+/assets/
+
+# OS & Log files
+*.log
+.DS_Store
+Thumbs.db
+.vibelab/
