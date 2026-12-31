@@ -1,6 +1,7 @@
 # PICO Vibe Lab release configuration (Folia Space V0.1.0)
 
 app:
+  id: "7724787021641990185"
   name: "Folia Space"
   slogan: "悬浮于现实空间的无界海报墙与立体逐字歌词舞台"
   description: |
