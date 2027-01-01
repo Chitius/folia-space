@@ -6,10 +6,10 @@ import com.example.foliaspatial.p7f3a9c12.model.LyricSyllable
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialCoverCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -20,7 +20,6 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 
@@ -49,11 +48,12 @@ data class RemotePlayerSnapshot(
  */
 class FoliaStageBridgeClient {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build()
+    private val client = FoliaHttpClients.newClient(
+        connectTimeoutSec = 5L,
+        readTimeoutSec = 12L,
+    ) {
+        pingInterval(20, TimeUnit.SECONDS)
+    }
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private var activeWs: WebSocket? = null
@@ -178,13 +178,21 @@ class FoliaStageBridgeClient {
         }
 
         val dir = File(context.filesDir, "demo_covers").apply { mkdirs() }
-        val hash = sha1Prefix16(resolvedUrl)
+        val hash = FoliaHashUtils.sha1Hex(resolvedUrl).take(16)
         val target = File(dir, "remote_$hash.jpg")
         if (target.exists() && target.length() > 64L) {
             return@withContext "https://appassets.androidplatform.net/covers/${target.name}"
         }
 
         runCatching {
+            val maxBytes = 5 * 1024 * 1024
+            val cachedBytes = SpatialCoverCache.loadRawBytesBlocking(context, resolvedUrl)
+            if (cachedBytes != null && cachedBytes.size in 65..maxBytes) {
+                val tmp = File(dir, "remote_$hash.tmp")
+                tmp.writeBytes(cachedBytes)
+                tmp.renameTo(target)
+                return@runCatching
+            }
             val req = Request.Builder()
                 .url(resolvedUrl)
                 .header("User-Agent", "Mozilla/5.0")
@@ -193,7 +201,6 @@ class FoliaStageBridgeClient {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 val body = resp.body ?: return@withContext null
-                val maxBytes = 5 * 1024 * 1024
                 val contentLength = body.contentLength()
                 if (contentLength > maxBytes) return@withContext null
                 val bytes = body.bytes()
@@ -520,11 +527,6 @@ class FoliaStageBridgeClient {
                     )
                 }
             }
-        }
-
-        private fun sha1Prefix16(input: String): String {
-            val bytes = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
-            return bytes.take(8).joinToString("") { "%02x".format(it) }
         }
     }
 }

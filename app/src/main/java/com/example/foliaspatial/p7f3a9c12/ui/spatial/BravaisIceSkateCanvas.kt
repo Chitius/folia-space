@@ -34,23 +34,24 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.foliaspatial.p7f3a9c12.model.BravaisDisplayMode
 import com.pico.spatial.ui.foundation.layout.offset
+import com.pico.spatial.ui.foundation.layout.zOffset
 import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -203,13 +204,12 @@ internal const val ICE_SKATE_VERTICAL_FADE_WIDTH_DP = 42f
 internal const val ICE_SKATE_VERTICAL_FADE_INSET_DP = 2f
 internal const val ICE_SKATE_HOME_TILT_DEG = 0f
 internal const val ICE_SKATE_COLLECTION_TILT_DEG = -4f
-internal const val ICE_SKATE_ENTRANCE_CREST_DP = 36f
 
 /**
- * Single flat GPU wall Z plane (`SpaceRenderNode`s TOTAL = 1, vs ~168 in Compose node mode).
+ * Single flat GPU wall Z plane (`SpaceRenderNode`s TOTAL = 1).
  * Zero per-frame Z-offset IPC during 90 Hz drag & fling!
  */
-internal const val ICE_SKATE_WALL_Z_DP = 4f
+internal const val ICE_SKATE_WALL_Z_DP = XrZLayers.WALL_BASE
 
 internal val IceSkateShapes: Array<IceSkateShapeSpec> = run {
     val distinct = BRAVAIS_SUPPORTED_TILE_SHAPES
@@ -326,18 +326,13 @@ internal fun screenToLatticeLocal(
     pivotX: Float,
     pivotY: Float,
     tiltDeg: Float,
-): Offset {
-    if (abs(tiltDeg) <= 0.001f) return Offset(screenX, screenY)
-    val rad = Math.toRadians(-tiltDeg.toDouble())
-    val c = cos(rad).toFloat()
-    val s = sin(rad).toFloat()
-    val dx = screenX - pivotX
-    val dy = screenY - pivotY
-    return Offset(
-        x = pivotX + dx * c - dy * s,
-        y = pivotY + dx * s + dy * c,
-    )
-}
+): Offset = rotatePoint2D(
+    x = screenX,
+    y = screenY,
+    pivotX = pivotX,
+    pivotY = pivotY,
+    deg = -tiltDeg,
+)
 
 internal fun computeVisibleLatticeBounds(
     panX: Float,
@@ -410,9 +405,14 @@ internal fun computeBravaisSlotLocalRectPx(
     val blockPitchWPx = ICE_SKATE_BLOCK_PITCH_W_DP * s * densityPx
     val blockPitchHPx = ICE_SKATE_BLOCK_PITCH_H_DP * s * densityPx
     val marginPx = ICE_SKATE_MARGIN_DP * s * densityPx
-    val halfSeamShiftPx = if (isCollectionMode) (seamWidthDp * 0.5f + ICE_SKATE_MARGIN_DP * s) * densityPx else 0f
+    val halfSeamShiftPx = computeHalfSeamShiftPx(
+        isCollectionMode = isCollectionMode,
+        seamWidthDp = seamWidthDp,
+        tileScale = s,
+        densityPx = densityPx,
+    )
     val wingShiftPx = when {
-        !isCollectionMode -> 0f
+        !isCollectionMode || halfSeamShiftPx <= 0.01f -> 0f
         blockCol < 0 -> -halfSeamShiftPx
         else -> halfSeamShiftPx
     }
@@ -467,12 +467,12 @@ internal fun hitTestBravaisIceSkateTile(
     val blockPitchHPx = ICE_SKATE_BLOCK_PITCH_H_DP * s * densityPx
     val marginPx = ICE_SKATE_MARGIN_DP * s * densityPx
     val hitInsetPx = if (includeSeamPadding) 0f else marginPx
-    val seamMarginFraction = (seamWidthDp / 52f).coerceIn(0f, 1f)
-    val curHalfSeamShiftPx = if (isCollectionMode && seamWidthDp > 0.01f) {
-        (seamWidthDp * 0.5f + ICE_SKATE_MARGIN_DP * s * seamMarginFraction) * densityPx
-    } else {
-        0f
-    }
+    val curHalfSeamShiftPx = computeHalfSeamShiftPx(
+        isCollectionMode = isCollectionMode,
+        seamWidthDp = seamWidthDp,
+        tileScale = s,
+        densityPx = densityPx,
+    )
 
     // Reject hits falling inside the central Collection editorial spine band.
     val relFromCenterX = localPt.x - (centerWorldX + panX)
@@ -708,7 +708,12 @@ internal class BravaisFastTileTable(
     ) {
         if (items.isEmpty()) return
         val s = tileScale.coerceIn(0.5f, 2.0f)
-        val halfSeamPx = if (isCollectionMode) (ICE_SKATE_COLLECTION_SEAM_FULL_DP * 0.5f + ICE_SKATE_MARGIN_DP * s) * density else 0f
+        val halfSeamPx = computeHalfSeamShiftPx(
+            isCollectionMode = isCollectionMode,
+            seamWidthDp = ICE_SKATE_COLLECTION_SEAM_FULL_DP,
+            tileScale = s,
+            densityPx = density,
+        )
         val bounds = computeVisibleLatticeBounds(
             panX = panX,
             panY = panY,
@@ -873,8 +878,7 @@ private class VerticalFadeBrushCache {
 /**
  * 100× Zero-Recomposition GPU Bravais Tile Wall Renderer.
  *
- * Architectural breakthrough vs legacy `BravaisLatticeTilesLayer`:
- * - **Always 1 single flat `SpaceRenderNode`** at [ICE_SKATE_WALL_Z_DP] (`4.dp`) with zero Z-IPC
+ * - **Always 1 single flat `SpaceRenderNode`** at [XrZLayers.WALL_BASE] (`4.dp`) with zero Z-IPC
  *   during drag/fling, zero `OversizedRotatedSpaceHost`, and at most **1 static `DstIn` FBO**
  *   (only in `FEATHERED_BORDERLESS`; `CLASSIC_RECT` uses `clipRect` with 0 FBOs!).
  * - **Zero recompositions** during 90 Hz drag/fling/scroll (`panState` read exclusively in `drawBehind`).
@@ -896,7 +900,6 @@ internal fun BravaisIceSkateWall(
     tiltDegState: State<Float>,
     panState: State<Offset>,
     seamWidthDpState: State<Float>,
-    entranceProgressState: State<Float>,
     modifier: Modifier = Modifier,
     tileScale: Float = 1f,
     posterTintEnabled: Boolean = true,
@@ -908,6 +911,8 @@ internal fun BravaisIceSkateWall(
     wallTransition: BravaisWallTransitionController? = null,
     reflowController: BravaisBlockReflowController? = null,
     safeTopDpState: State<Float>? = null,
+    renderExpandedCardInSeparate3dLayer: Boolean = false,
+    backdropEntranceProgressState: State<Float>? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -987,9 +992,6 @@ internal fun BravaisIceSkateWall(
     val marginPx = ICE_SKATE_MARGIN_DP * s * densityPx
     val pivotXPx = viewportWPx * 0.5f
     val pivotYPx = viewportHPx * 0.5f
-    val centerXPx = viewportWPx * 0.5f
-    val rippleRadiusXPx = (viewportWPx * 0.54f).coerceAtLeast(1f)
-    val rippleRadiusYPx = (viewportHPx * 0.58f).coerceAtLeast(1f)
 
     Box(modifier = modifier.fillMaxSize()) {
         // Offscreen DstIn FBO is required ONLY in FEATHERED_BORDERLESS so tiles clip & feather cleanly.
@@ -998,7 +1000,7 @@ internal fun BravaisIceSkateWall(
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(z = ICE_SKATE_WALL_Z_DP.dp)
+                .offset(z = XrZLayers.WALL_BASE.dp)
                 .then(
                     if (needsEdgeFadeFbo) {
                         Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -1011,11 +1013,10 @@ internal fun BravaisIceSkateWall(
                     val pan = panState.value
                     val tiltDeg = tiltDegState.value
                     val seamWidthDp = seamWidthDpState.value
-                    val ep = entranceProgressState.value
+                    val backdropEp = (backdropEntranceProgressState?.value ?: 1f).coerceIn(0f, 1f)
                     val nowMs = crossfadeNowMsState.longValue
                     val liveSafeTopPx = (safeTopDpState?.value?.let { it * densityPx } ?: safeTopPx)
                         .coerceIn(0f, (safeBottomPx - 1f).coerceAtLeast(0f))
-                    val liveCenterYPx = (liveSafeTopPx + safeBottomPx) * 0.5f
                     val txActive = wallTransition?.isActiveState?.value == true
                     val txElapsedMs = if (txActive) wallTransition!!.elapsedMsState.floatValue else 0f
                     val txSnap = if (txActive) wallTransition!!.snapshot else null
@@ -1026,12 +1027,12 @@ internal fun BravaisIceSkateWall(
                     @Suppress("UNUSED_VARIABLE")
                     val bakeRev = bakeVersionState.intValue + fastTable.bakeRevision.intValue
 
-                    val seamMarginFraction = (seamWidthDp / 52f).coerceIn(0f, 1f)
-                    val liveHalfSeamShiftPx = if (seamWidthDp > 0.01f) {
-                        (seamWidthDp * 0.5f + ICE_SKATE_MARGIN_DP * s * seamMarginFraction) * densityPx
-                    } else {
-                        0f
-                    }
+                    val liveHalfSeamShiftPx = computeHalfSeamShiftPx(
+                        isCollectionMode = true,
+                        seamWidthDp = seamWidthDp,
+                        tileScale = s,
+                        densityPx = densityPx,
+                    )
                     val liveHasSeam = liveHalfSeamShiftPx > 0.01f
                     val effectiveHalfSeamShiftPx = if (isCollectionMode || txActive) liveHalfSeamShiftPx else 0f
                     val effectiveHasSeam = effectiveHalfSeamShiftPx > 0.01f
@@ -1050,17 +1051,20 @@ internal fun BravaisIceSkateWall(
                     val centerWorldX = viewportWPx * 0.5f
                     val centerWorldY = viewportHPx * 0.5f
                     val effectiveBgAlpha = if (backdropColor.alpha > 0.001f) {
-                        (backdropOpacity.coerceIn(0f, 1f) * (ep * 1.15f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        (backdropOpacity.coerceIn(0f, 1f) * backdropEp).coerceIn(0f, 1f)
                     } else {
                         0f
                     }
                     val liftPx = WALL_WAVE_LIFT_DP * s * densityPx
+                    val coldLaunchLiftPx = COLD_LAUNCH_LIFT_DP * s * densityPx
                     val stageReturnLiftPx = STAGE_RETURN_LIFT_DP * s * densityPx
 
                     fun DrawScope.renderWallPasses() {
+                        val isEnterOnlyLiftIn = txKind == BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN ||
+                            txKind == BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN
                         val canRunTx = txActive &&
                             txKind != BravaisWallTransitionKind.NONE &&
-                            (txSnap != null || txKind == BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN)
+                            (txSnap != null || isEnterOnlyLiftIn)
                         if (canRunTx) {
                             val isUnifiedSingleWallFlip = txSnap != null && (
                                 txKind == BravaisWallTransitionKind.FLIP_ENTER_COLLECTION ||
@@ -1076,7 +1080,7 @@ internal fun BravaisIceSkateWall(
                                 pan
                             }
 
-                            if (txKind != BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN && txSnap != null) {
+                            if (!isEnterOnlyLiftIn && txSnap != null) {
                                 val snapS = if (isUnifiedSingleWallFlip) s else txSnap.tileScale.coerceIn(0.5f, 2.0f)
                                 val snapCellPitch = if (isUnifiedSingleWallFlip) cellPitchPx else ICE_SKATE_CELL_PITCH_DP * snapS * densityPx
                                 val snapBlockW = if (isUnifiedSingleWallFlip) blockPitchWPx else ICE_SKATE_BLOCK_PITCH_W_DP * snapS * densityPx
@@ -1084,10 +1088,13 @@ internal fun BravaisIceSkateWall(
                                 val snapMargin = if (isUnifiedSingleWallFlip) marginPx else ICE_SKATE_MARGIN_DP * snapS * densityPx
                                 val snapHalfSeam = if (isUnifiedSingleWallFlip) {
                                     liveHalfSeamShiftPx
-                                } else if (txSnap.isCollectionMode) {
-                                    (txSnap.seamWidthDp * 0.5f + ICE_SKATE_MARGIN_DP * snapS) * densityPx
                                 } else {
-                                    0f
+                                    computeHalfSeamShiftPx(
+                                        isCollectionMode = txSnap.isCollectionMode,
+                                        seamWidthDp = txSnap.seamWidthDp,
+                                        tileScale = snapS,
+                                        densityPx = densityPx,
+                                    )
                                 }
                                 val snapHasSeam = if (isUnifiedSingleWallFlip) liveHasSeam else txSnap.isCollectionMode
                                 val snapTiltDeg = if (isUnifiedSingleWallFlip) tiltDeg else txSnap.tiltDeg
@@ -1135,11 +1142,6 @@ internal fun BravaisIceSkateWall(
                                         isWaiting = false,
                                         posterTintEnabled = posterTintEnabled,
                                         isDaylight = txSnap.isDaylight,
-                                        centerXPx = centerXPx,
-                                        centerYPx = liveCenterYPx,
-                                        rippleRadiusXPx = rippleRadiusXPx,
-                                        rippleRadiusYPx = rippleRadiusYPx,
-                                        entranceProgress = 1f,
                                         nowMs = nowMs,
                                         densityPx = densityPx,
                                         tileScale = snapS,
@@ -1182,7 +1184,11 @@ internal fun BravaisIceSkateWall(
                                 radialMode = txRadial,
                                 viewportLeftPx = safeLeftPx,
                                 viewportTopPx = liveSafeTopPx,
-                                liftPx = if (txKind == BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN) stageReturnLiftPx else liftPx,
+                                liftPx = when (txKind) {
+                                    BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN -> stageReturnLiftPx
+                                    BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN -> coldLaunchLiftPx
+                                    else -> liftPx
+                                },
                                 camera = flipCamera,
                                 matrix = flipMatrix,
                             )
@@ -1205,11 +1211,6 @@ internal fun BravaisIceSkateWall(
                                     isWaiting = isWaiting,
                                     posterTintEnabled = posterTintEnabled,
                                     isDaylight = isDaylight,
-                                    centerXPx = centerXPx,
-                                    centerYPx = liveCenterYPx,
-                                    rippleRadiusXPx = rippleRadiusXPx,
-                                    rippleRadiusYPx = rippleRadiusYPx,
-                                    entranceProgress = 1f,
                                     nowMs = nowMs,
                                     densityPx = densityPx,
                                     tileScale = s,
@@ -1243,11 +1244,6 @@ internal fun BravaisIceSkateWall(
                                     isWaiting = isWaiting,
                                     posterTintEnabled = posterTintEnabled,
                                     isDaylight = isDaylight,
-                                    centerXPx = centerXPx,
-                                    centerYPx = liveCenterYPx,
-                                    rippleRadiusXPx = rippleRadiusXPx,
-                                    rippleRadiusYPx = rippleRadiusYPx,
-                                    entranceProgress = ep,
                                     nowMs = nowMs,
                                     densityPx = densityPx,
                                     tileScale = s,
@@ -1261,6 +1257,7 @@ internal fun BravaisIceSkateWall(
                                     reflowController = reflowController,
                                     reflowNowMs = reflowNowMs,
                                     reflowRect4 = reflowRect4,
+                                    renderExpandedCardInSeparate3dLayer = renderExpandedCardInSeparate3dLayer,
                                 )
                             }
                         }
@@ -1531,11 +1528,6 @@ private fun DrawScope.drawVisibleSliceTiles(
     isWaiting: Boolean,
     posterTintEnabled: Boolean,
     isDaylight: Boolean = false,
-    centerXPx: Float,
-    centerYPx: Float,
-    rippleRadiusXPx: Float,
-    rippleRadiusYPx: Float,
-    entranceProgress: Float,
     nowMs: Long,
     densityPx: Float,
     tileScale: Float,
@@ -1550,13 +1542,13 @@ private fun DrawScope.drawVisibleSliceTiles(
     reflowController: BravaisBlockReflowController? = null,
     reflowNowMs: Long = 0L,
     reflowRect4: FloatArray? = null,
+    renderExpandedCardInSeparate3dLayer: Boolean = false,
 ) {
     val itemCount = displayItems.size
-    val hasRipple = entranceProgress < 0.999f
-    val allowReflow = transitionPass == null && !hasRipple && reflowController != null && reflowController.hasAnyReflowBlock() && reflowRect4 != null
+    val allowReflow = transitionPass == null && reflowController != null && reflowController.hasAnyReflowBlock() && reflowRect4 != null
 
-    // Defer the single expanded 6×6 tile until the end of the draw pass so it always draws
-    // topmost (with subtle elevation shadow & zero resting dim veil) without any heap allocation.
+    // Defer the single expanded (or collapsing magnetic) 6×6 tile until the end of the draw pass so
+    // it draws topmost (or casts its grounded stereo shadow onto the 4.dp wall when lifted into 3D).
     var hasDeferredExpanded = false
     var deferredSlotIndex = -1
     var deferredItemIdx = -1
@@ -1568,6 +1560,8 @@ private fun DrawScope.drawVisibleSliceTiles(
     var deferredW = 0f
     var deferredH = 0f
     var deferredProgress = 0f
+    var deferredIsCollapsing = false
+    var deferredShadowFactor = 0f
 
     for (row in bounds.rowMin..bounds.rowMax) {
         val blockScreenY = centerWorldY + pan.y + row * blockPitchHPx
@@ -1602,7 +1596,10 @@ private fun DrawScope.drawVisibleSliceTiles(
                     innerTop = blockScreenY + reflowRect4[1] * cellPitchPx + marginPx
                     innerW = (reflowRect4[2] * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
                     innerH = (reflowRect4[3] * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
-                    isReflowExpandedSlot = reflowCh.targetExpandedSlot == slotIndex
+                    val isPrimaryMagneticHero = reflowCh === reflowController?.primary &&
+                        ((reflowCh.targetExpandedSlot == slotIndex) ||
+                            (renderExpandedCardInSeparate3dLayer && reflowCh.targetExpandedSlot < 0 && reflowCh.lastExpandedSlot == slotIndex))
+                    isReflowExpandedSlot = isPrimaryMagneticHero
                     val fCols = reflowCh.fromCols[slotIndex].roundToInt()
                     val fRows = reflowCh.fromRows[slotIndex].roundToInt()
                     val tCols = reflowCh.toCols[slotIndex].roundToInt()
@@ -1621,8 +1618,10 @@ private fun DrawScope.drawVisibleSliceTiles(
                 }
                 val isFiniteFiller = finiteWallPlan != null && itemIdx < 0
 
-                // Defer drawing the expanded 6×6 card so it renders LAST (topmost) after all other tiles.
+                // Defer drawing the primary hero card (expanded or collapsing in 3D layer) until after all other tiles.
                 if (isReflowExpandedSlot && !isFiniteFiller && itemIdx >= 0) {
+                    val primaryCh = reflowController?.primary
+                    val pose = primaryCh?.sampleMagneticPose(reflowNowMs)
                     hasDeferredExpanded = true
                     deferredSlotIndex = slotIndex
                     deferredItemIdx = itemIdx
@@ -1634,6 +1633,8 @@ private fun DrawScope.drawVisibleSliceTiles(
                     deferredW = innerW
                     deferredH = innerH
                     deferredProgress = reflowProg
+                    deferredIsCollapsing = (primaryCh?.targetExpandedSlot ?: -1) < 0
+                    deferredShadowFactor = pose?.shadowFactor ?: reflowProg
                     continue
                 }
 
@@ -1641,8 +1642,6 @@ private fun DrawScope.drawVisibleSliceTiles(
                 var drawTop = innerTop
                 var drawW = innerW
                 var drawH = innerH
-                var veilAlpha = 0f
-                var crestAlpha = 0f
                 var tileAlpha = 1f
                 var flipAngleDeg = 0f
                 var flipEdgeShadeAlpha = 0f
@@ -1660,7 +1659,8 @@ private fun DrawScope.drawVisibleSliceTiles(
                             pitchPx = cellPitchPx,
                             liftPx = transitionPass.liftPx,
                         )
-                        BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN -> computeStageReturnLiftInTilePhase(
+                        BravaisWallTransitionKind.STAGE_RETURN_LIFT_IN,
+                        BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN -> computeStageReturnLiftInTilePhase(
                             elapsedMs = transitionPass.elapsedMs,
                             tileLeftPx = innerLeft,
                             tileTopPx = innerTop,
@@ -1689,20 +1689,6 @@ private fun DrawScope.drawVisibleSliceTiles(
                         drawLeft = innerLeft + (innerW - drawW) * 0.5f
                         drawTop = innerTop + (innerH - drawH) * 0.5f + eval.offsetYPx
                     }
-                } else if (hasRipple) {
-                    val rDx = (innerLeft + innerW * 0.5f - centerXPx) / rippleRadiusXPx
-                    val rDy = (innerTop + innerH * 0.5f - centerYPx) / rippleRadiusYPx
-                    val radialNorm = sqrt(rDx * rDx + rDy * rDy).coerceIn(0f, 1.25f)
-                    val u = computeTileRippleLocalU(entranceProgress, radialNorm)
-                    if (u <= 0f) continue
-                    tileAlpha = computeRippleTileAlpha(u)
-                    val scale = computeRippleTileScale(u)
-                    drawW = innerW * scale
-                    drawH = innerH * scale
-                    drawLeft = innerLeft + (innerW - drawW) * 0.5f
-                    drawTop = innerTop + (innerH - drawH) * 0.5f
-                    veilAlpha = computeRippleTileDarknessVeil(u)
-                    crestAlpha = computeRippleTileCrestSheen(u)
                 }
 
                 val useFlip3d = transitionPass != null && abs(flipAngleDeg) > 0.05f
@@ -1919,22 +1905,6 @@ private fun DrawScope.drawVisibleSliceTiles(
                     }
                 }
 
-                if (veilAlpha > 0.004f) {
-                    val veilColor = if (isDaylight) Color(0xFFDCE3EC) else Color.Black
-                    val effectiveVeilAlpha = if (isDaylight) veilAlpha * 0.85f else veilAlpha
-                    drawRect(
-                        color = veilColor.copy(alpha = effectiveVeilAlpha),
-                        topLeft = Offset(drawLeft, drawTop),
-                        size = Size(drawW, drawH),
-                    )
-                }
-                if (crestAlpha > 0.004f) {
-                    drawRect(
-                        color = Color.White.copy(alpha = crestAlpha),
-                        topLeft = Offset(drawLeft, drawTop),
-                        size = Size(drawW, drawH),
-                    )
-                }
                 if (flipEdgeShadeAlpha > 0.004f) {
                     drawRect(
                         color = Color.Black.copy(alpha = flipEdgeShadeAlpha * tileAlpha),
@@ -1949,22 +1919,31 @@ private fun DrawScope.drawVisibleSliceTiles(
         }
     }
 
-    // Draw the expanded 6×6 poster LAST (topmost) with a true hardware-accelerated Gaussian
-    // drop shadow (zero hard-edged dark rectangular frame!), crisp focus border, live typography
-    // during flight, and ZERO resting dim veil so it stays 100% vibrant!
+    // Draw the expanded 6×6 poster's grounded Gaussian drop shadow on the 4.dp wall plane.
+    // When `renderExpandedCardInSeparate3dLayer` is enabled, the poster itself & its focus border
+    // render on the physically elevated `BravaisExpandedMagneticCardLayer` (`z = 4..26.dp`) with
+    // top-left corner 3D peel perspective, giving true stereo parallax against this grounded shadow!
     if (hasDeferredExpanded && deferredItemIdx in displayItems.indices && deferredSlotIndex >= 0) {
-        val elevFactor = deferredProgress.coerceIn(0f, 1f)
+        val elevFactor = deferredShadowFactor.coerceIn(0f, 1f)
         if (elevFactor > 0.02f) {
-            val blurRadiusPx = (22f * densityPx * tileScale * elevFactor).coerceAtLeast(1f)
-            val shadowOffsetYPx = 7f * densityPx * tileScale * elevFactor
-            val shadowAlpha = ((if (isDaylight) 0x36 else 0x7A) * elevFactor).roundToInt().coerceIn(0, 255)
+            val maxBlurDp = if (renderExpandedCardInSeparate3dLayer) 28f else 22f
+            val blurRadiusPx = (maxBlurDp * densityPx * tileScale * elevFactor).coerceAtLeast(1f)
+            val shadowOffsetXPx = if (renderExpandedCardInSeparate3dLayer) 4.5f * densityPx * tileScale * elevFactor else 0f
+            val shadowOffsetYPx = (if (renderExpandedCardInSeparate3dLayer) 11f else 7f) * densityPx * tileScale * elevFactor
+            val shadowAlpha = ((if (isDaylight) 0x3C else 0x86) * elevFactor).roundToInt().coerceIn(0, 255)
             val shadowArgb = if (isDaylight) {
                 AndroidColor.argb(shadowAlpha, 15, 23, 42)
             } else {
                 AndroidColor.argb(shadowAlpha, 0, 0, 0)
             }
-            ExpandedCardDropShadowPaint.color = if (isDaylight) 0xFFE6E9EF.toInt() else 0xFF0E0E12.toInt()
-            ExpandedCardDropShadowPaint.setShadowLayer(blurRadiusPx, 0f, shadowOffsetYPx, shadowArgb)
+            ExpandedCardDropShadowPaint.color = if (renderExpandedCardInSeparate3dLayer) {
+                AndroidColor.argb((0x24 * elevFactor).roundToInt().coerceIn(0, 255), 0, 0, 0)
+            } else if (isDaylight) {
+                0xFFE6E9EF.toInt()
+            } else {
+                0xFF0E0E12.toInt()
+            }
+            ExpandedCardDropShadowPaint.setShadowLayer(blurRadiusPx, shadowOffsetXPx, shadowOffsetYPx, shadowArgb)
             drawContext.canvas.nativeCanvas.drawRect(
                 deferredLeft,
                 deferredTop,
@@ -1975,85 +1954,606 @@ private fun DrawScope.drawVisibleSliceTiles(
             ExpandedCardDropShadowPaint.clearShadowLayer()
         }
 
-        val expandedItem = displayItems[deferredItemIdx]
-        val target6x6ShapeIdx = if (deferredTargetShapeIdx >= 0) deferredTargetShapeIdx else deferredRestShapeIdx
-        val settled6x6Bmp = if (deferredProgress >= 0.96f) {
-            fastTable.getFast(deferredItemIdx, target6x6ShapeIdx) ?: fastTable.requestBakeIfNeeded(
-                context = context,
-                itemIdx = deferredItemIdx,
-                shapeIdx = target6x6ShapeIdx,
-                items = displayItems,
-                density = densityPx,
-                fontScale = fontScale,
-                scope = scope,
-                onBaked = onBaked,
-            )
-        } else {
-            null
-        }
-        if (settled6x6Bmp != null) {
-            drawImage(
-                image = settled6x6Bmp,
-                dstOffset = IntOffset(deferredLeft.roundToInt(), deferredTop.roundToInt()),
-                dstSize = IntSize(deferredW.roundToInt().coerceAtLeast(1), deferredH.roundToInt().coerceAtLeast(1)),
-                alpha = 1f,
-            )
-        } else {
-            drawLiveReflowCoverTile(
-                item = expandedItem,
-                drawLeft = deferredLeft,
-                drawTop = deferredTop,
-                drawW = deferredW,
-                drawH = deferredH,
-                tileAlpha = 1f,
-                isDaylight = isDaylight,
-                applyRestingTint = false,
-                drawStandardBorder = false,
-                densityPx = densityPx,
-                tileScale = tileScale,
-                fontScale = fontScale,
-                fromShapeIdx = deferredFromShapeIdx,
-                toShapeIdx = target6x6ShapeIdx,
-                reflowProgress = deferredProgress,
-                isExpandedFocusCard = true,
-            )
-        }
+        if (!renderExpandedCardInSeparate3dLayer && !deferredIsCollapsing) {
+            val expandedItem = displayItems[deferredItemIdx]
+            val target6x6ShapeIdx = if (deferredTargetShapeIdx >= 0) deferredTargetShapeIdx else deferredRestShapeIdx
+            val settled6x6Bmp = if (deferredProgress >= 0.96f) {
+                fastTable.getFast(deferredItemIdx, target6x6ShapeIdx) ?: fastTable.requestBakeIfNeeded(
+                    context = context,
+                    itemIdx = deferredItemIdx,
+                    shapeIdx = target6x6ShapeIdx,
+                    items = displayItems,
+                    density = densityPx,
+                    fontScale = fontScale,
+                    scope = scope,
+                    onBaked = onBaked,
+                )
+            } else {
+                null
+            }
+            if (settled6x6Bmp != null) {
+                drawImage(
+                    image = settled6x6Bmp,
+                    dstOffset = IntOffset(deferredLeft.roundToInt(), deferredTop.roundToInt()),
+                    dstSize = IntSize(deferredW.roundToInt().coerceAtLeast(1), deferredH.roundToInt().coerceAtLeast(1)),
+                    alpha = 1f,
+                )
+            } else {
+                drawLiveReflowCoverTile(
+                    item = expandedItem,
+                    drawLeft = deferredLeft,
+                    drawTop = deferredTop,
+                    drawW = deferredW,
+                    drawH = deferredH,
+                    tileAlpha = 1f,
+                    isDaylight = isDaylight,
+                    applyRestingTint = false,
+                    drawStandardBorder = false,
+                    densityPx = densityPx,
+                    tileScale = tileScale,
+                    fontScale = fontScale,
+                    fromShapeIdx = deferredFromShapeIdx,
+                    toShapeIdx = target6x6ShapeIdx,
+                    reflowProgress = deferredProgress,
+                    isExpandedFocusCard = true,
+                )
+            }
 
-        if (displayItems[deferredItemIdx].hasNote) {
-            val badgeRadiusPx = 3.2f * densityPx * tileScale
-            val badgeInsetPx = 12f * densityPx * tileScale
-            val badgeCenter = Offset(
-                x = deferredLeft + badgeInsetPx,
-                y = deferredTop + deferredH - badgeInsetPx,
+            if (displayItems[deferredItemIdx].hasNote) {
+                val badgeRadiusPx = 3.2f * densityPx * tileScale
+                val badgeInsetPx = 12f * densityPx * tileScale
+                val badgeCenter = Offset(
+                    x = deferredLeft + badgeInsetPx,
+                    y = deferredTop + deferredH - badgeInsetPx,
+                )
+                drawCircle(
+                    color = (if (isDaylight) Color.White else Color(0xFF0E0E14)).copy(alpha = 0.72f),
+                    radius = badgeRadiusPx + 1.1f * densityPx,
+                    center = badgeCenter,
+                )
+                drawCircle(
+                    color = Color(0xFFF6C453),
+                    radius = badgeRadiusPx,
+                    center = badgeCenter,
+                )
+            }
+
+            // Crisp outer focus frame matching Desktop `wall.css:164-174` / `195-201`.
+            val outerHairW = 0.75f * densityPx
+            val rimW = 2.0f * densityPx
+            val rimOutset = outerHairW * 0.5f
+            val rimHalf = rimW * 0.5f
+            drawRect(
+                color = if (isDaylight) Color(0xC8FFFFFF) else Color(0x99000000),
+                topLeft = Offset(deferredLeft - rimOutset, deferredTop - rimOutset),
+                size = Size((deferredW + outerHairW).coerceAtLeast(1f), (deferredH + outerHairW).coerceAtLeast(1f)),
+                style = Stroke(width = outerHairW),
             )
-            drawCircle(
-                color = (if (isDaylight) Color.White else Color(0xFF0E0E14)).copy(alpha = 0.72f),
-                radius = badgeRadiusPx + 1.1f * densityPx,
-                center = badgeCenter,
-            )
-            drawCircle(
-                color = Color(0xFFF6C453),
-                radius = badgeRadiusPx,
-                center = badgeCenter,
+            drawRect(
+                color = if (isDaylight) Color(0xEB1C1917) else Color(0xF5F7F4EE),
+                topLeft = Offset(deferredLeft + rimHalf, deferredTop + rimHalf),
+                size = Size((deferredW - rimW).coerceAtLeast(1f), (deferredH - rimW).coerceAtLeast(1f)),
+                style = Stroke(width = rimW),
             )
         }
+    }
+}
 
-        // Crisp outer focus frame matching Desktop `wall.css:164-174` / `195-201` (white stroke + dark hairline in dark; ink + white hairline in daylight).
-        val outerHairW = 0.75f * densityPx
-        val rimW = 2.0f * densityPx
-        val rimOutset = outerHairW * 0.5f
-        val rimHalf = rimW * 0.5f
-        drawRect(
-            color = if (isDaylight) Color(0xC8FFFFFF) else Color(0x99000000),
-            topLeft = Offset(deferredLeft - rimOutset, deferredTop - rimOutset),
-            size = Size((deferredW + outerHairW).coerceAtLeast(1f), (deferredH + outerHairW).coerceAtLeast(1f)),
-            style = Stroke(width = outerHairW),
-        )
-        drawRect(
-            color = if (isDaylight) Color(0xEB1C1917) else Color(0xF5F7F4EE),
-            topLeft = Offset(deferredLeft + rimHalf, deferredTop + rimHalf),
-            size = Size((deferredW - rimW).coerceAtLeast(1f), (deferredH - rimW).coerceAtLeast(1f)),
-            style = Stroke(width = rimW),
+internal data class ClippedVerticalSlice(
+    val topPx: Float,
+    val heightPx: Float,
+    val drawTranslateYPx: Float,
+    val isVisible: Boolean,
+)
+
+/**
+ * Pure JVM-testable vertical viewport clamp for [BravaisExpandedMagneticCardLayer]:
+ * trims the elevated `z = +26.dp` `SpaceRenderNode`'s layout bounds strictly inside the wall's
+ * visible vertical band `[clipTopPx, clipBottomPx]` while shifting canvas drawing by
+ * [drawTranslateYPx] = `cardTopPx - topPx`. Produces 100% pixel-identical visuals while preventing
+ * invisible transparent card overhang from intercepting 3D raycasts aimed at Top/Bottom Bar buttons!
+ */
+internal fun computeClippedMagneticCardVerticalSlice(
+    cardTopPx: Float,
+    cardHeightPx: Float,
+    clipTopPx: Float,
+    clipBottomPx: Float,
+): ClippedVerticalSlice {
+    val visTop = maxOf(cardTopPx, clipTopPx)
+    val visBot = minOf(cardTopPx + cardHeightPx, clipBottomPx)
+    val visH = visBot - visTop
+    if (visH <= 1f) {
+        return ClippedVerticalSlice(
+            topPx = clipTopPx,
+            heightPx = 0f,
+            drawTranslateYPx = 0f,
+            isVisible = false,
         )
     }
+    return ClippedVerticalSlice(
+        topPx = visTop,
+        heightPx = visH,
+        drawTranslateYPx = cardTopPx - visTop,
+        isVisible = true,
+    )
+}
+
+internal data class ClippedMagneticCardBounds2D(
+    val leftPx: Float,
+    val topPx: Float,
+    val widthPx: Float,
+    val heightPx: Float,
+    val drawTranslateXPx: Float,
+    val drawTranslateYPx: Float,
+    val isVisible: Boolean,
+)
+
+/**
+ * Pure JVM-testable 2D viewport clamp for [BravaisExpandedMagneticCardLayer]:
+ * trims the elevated `z = +26.dp` `SpaceRenderNode`'s layout bounds strictly inside BOTH the
+ * horizontal band `[clipLeftPx, clipRightPx]` AND vertical band `[clipTopPx, clipBottomPx]` while
+ * shifting canvas drawing by `(drawTranslateXPx, drawTranslateYPx)` = `(cardLeftPx - leftPx, cardTopPx - topPx)`.
+ * Produces 100% pixel-identical visuals while preventing horizontal or vertical overhang from
+ * protruding past `safeLeft`/`safeRight` or sitting over `OffscreenSpineQuickNavPill` / chrome bars.
+ */
+internal fun computeClippedMagneticCardBounds2D(
+    cardLeftPx: Float,
+    cardTopPx: Float,
+    cardWidthPx: Float,
+    cardHeightPx: Float,
+    clipLeftPx: Float,
+    clipRightPx: Float,
+    clipTopPx: Float,
+    clipBottomPx: Float,
+): ClippedMagneticCardBounds2D {
+    val vSlice = computeClippedMagneticCardVerticalSlice(
+        cardTopPx = cardTopPx,
+        cardHeightPx = cardHeightPx,
+        clipTopPx = clipTopPx,
+        clipBottomPx = clipBottomPx,
+    )
+    if (!vSlice.isVisible) {
+        return ClippedMagneticCardBounds2D(
+            leftPx = clipLeftPx,
+            topPx = clipTopPx,
+            widthPx = 0f,
+            heightPx = 0f,
+            drawTranslateXPx = 0f,
+            drawTranslateYPx = 0f,
+            isVisible = false,
+        )
+    }
+    val visLeft = maxOf(cardLeftPx, clipLeftPx)
+    val visRight = minOf(cardLeftPx + cardWidthPx, clipRightPx)
+    val visW = visRight - visLeft
+    if (visW <= 1f) {
+        return ClippedMagneticCardBounds2D(
+            leftPx = clipLeftPx,
+            topPx = vSlice.topPx,
+            widthPx = 0f,
+            heightPx = 0f,
+            drawTranslateXPx = 0f,
+            drawTranslateYPx = 0f,
+            isVisible = false,
+        )
+    }
+    return ClippedMagneticCardBounds2D(
+        leftPx = visLeft,
+        topPx = vSlice.topPx,
+        widthPx = visW,
+        heightPx = vSlice.heightPx,
+        drawTranslateXPx = cardLeftPx - visLeft,
+        drawTranslateYPx = vSlice.drawTranslateYPx,
+        isVisible = true,
+    )
+}
+
+/**
+ * Card-local single-`SpaceRenderNode` physical 3D magnetic peel-up & reverse collapse overlay for
+ * the active `6×6` focus poster.
+ *
+ * - Mounted inside `OversizedRotatedSpaceHost` strictly while a card is expanding, settled at `6×6`,
+ *   or collapsing (`0` idle cost).
+ * - Sized TIGHTLY to ONLY the expanded card itself (2.dp border margin at rest, strictly less than
+ *   `MosaicGap = 5.4.dp` — NEVER `fillMaxSize()`!) so PICO OS 6 eye-gaze raycasts on every sibling
+ *   tile reach `BravaisIceSkateRestHoverOverlay` (`z = 5.55..6.99.dp`) completely unobstructed!
+ * - Zero recompositions & zero layout passes during 90 Hz pan/animation (lambda `offset` + `zOffset`
+ *   + `drawBehind`), with exact `0°` screen-space clipping / `DstIn` feathering via `optimizedEdgeFadeMask`.
+ */
+@Composable
+internal fun BravaisExpandedMagneticCardLayer(
+    displayItems: List<BravaisIceSkateItem>,
+    fastTable: BravaisFastTileTable,
+    reflowController: BravaisBlockReflowController,
+    isCollectionMode: Boolean,
+    displayMode: BravaisDisplayMode,
+    viewportW: Dp,
+    viewportH: Dp,
+    bleedPx: Float,
+    safeLeft: Dp,
+    safeTop: Dp,
+    safeRight: Dp,
+    safeBottom: Dp,
+    tiltDegState: State<Float>,
+    panState: State<Offset>,
+    seamWidthDpState: State<Float>,
+    tileScale: Float,
+    isDaylight: Boolean,
+    posterTintEnabled: Boolean,
+    safeTopDpState: State<Float>? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val densityPx = density.density
+    val fontScale = density.fontScale
+    val scope = rememberCoroutineScope()
+
+    val s = tileScale.coerceIn(0.5f, 2.0f)
+    val viewportWPx = with(density) { viewportW.toPx() }.coerceAtLeast(1f)
+    val viewportHPx = with(density) { viewportH.toPx() }.coerceAtLeast(1f)
+    val safeLeftPx = with(density) { safeLeft.toPx() }
+    val safeRightPx = with(density) { safeRight.toPx() }
+    val safeTopPx = with(density) { safeTop.toPx() }
+    val safeBottomPx = with(density) { safeBottom.toPx() }
+    val pivotXPx = viewportWPx * 0.5f
+    val pivotYPx = viewportHPx * 0.5f
+    val edgeBounds = computeWallEdgeBoundsPx(
+        displayMode = displayMode,
+        viewportWPx = viewportWPx,
+        viewportHPx = viewportHPx,
+        safeLeftPx = safeLeftPx,
+        safeRightPx = safeRightPx,
+        safeTopPx = safeTopPx,
+        safeBottomPx = safeBottomPx,
+        densityPx = densityPx,
+    )
+
+    val isAnimating = reflowController.isAnimatingState.value
+    // Tight 2.dp hug when settled (< 5.4.dp MosaicGap -> zero overlap with any neighboring tile's gaze hitbox);
+    // 24.dp peel headroom during the 3D flight so rotated corners & drop shadow NEVER clip against the offscreen box.
+    val padDp = if (isAnimating) 24.dp else 2.dp
+    val padPx = with(density) { padDp.toPx() }
+    val card6x6WDp = ((BRAVAIS_EXPANDED_COLS * ICE_SKATE_CELL_PITCH_DP - ICE_SKATE_MARGIN_DP * 2f) * s).dp
+    val card6x6HDp = ((BRAVAIS_EXPANDED_ROWS * ICE_SKATE_CELL_PITCH_DP - ICE_SKATE_MARGIN_DP * 2f) * s).dp
+    val boxWDp = card6x6WDp + padDp * 2
+    val boxHDp = card6x6HDp + padDp * 2
+    val boxWPx = with(density) { boxWDp.toPx() }
+    val boxHPx = with(density) { boxHDp.toPx() }
+
+    // Natural headset focal distance (-44f) eliminates fish-eye perspective ballooning on the near top-left corner.
+    val peelCamera = remember {
+        AndroidCamera().apply { setLocation(0f, 0f, -44f) }
+    }
+    val peelMatrix = remember { AndroidMatrix() }
+    val peelProbe = remember { FloatArray(2) }
+    val rect4 = remember { FloatArray(4) }
+    val bakeVersionState = remember { mutableIntStateOf(0) }
+
+    fun sampleLiveSafeTopPx(): Float =
+        (safeTopDpState?.value?.let { it * densityPx } ?: safeTopPx)
+            .coerceIn(0f, (safeBottomPx - 1f).coerceAtLeast(0f))
+
+    fun sampleVisibleBounds2D(rect: BravaisLocalRectPx?): ClippedMagneticCardBounds2D {
+        if (rect == null) {
+            return ClippedMagneticCardBounds2D(
+                leftPx = 0f,
+                topPx = 0f,
+                widthPx = 0f,
+                heightPx = 0f,
+                drawTranslateXPx = 0f,
+                drawTranslateYPx = 0f,
+                isVisible = false,
+            )
+        }
+        val liveSafeTop = sampleLiveSafeTopPx()
+        // In Home mode (0°), clamp strictly to [safeLeft..safeRight] × [liveSafeTop..safeBottomPx];
+        // in Collection mode (-4°), allow a small 12.dp slanted-corner margin so rotated edges stay crisp.
+        val tiltCornerAllowancePx = if (abs(tiltDegState.value) > 0.1f) 12f * densityPx else 0f
+        return computeClippedMagneticCardBounds2D(
+            cardLeftPx = rect.left - padPx,
+            cardTopPx = rect.top - padPx,
+            cardWidthPx = boxWPx,
+            cardHeightPx = boxHPx,
+            clipLeftPx = (safeLeftPx - tiltCornerAllowancePx).coerceAtLeast(0f),
+            clipRightPx = (safeRightPx + tiltCornerAllowancePx).coerceAtMost(viewportWPx),
+            clipTopPx = (liveSafeTop - tiltCornerAllowancePx).coerceAtLeast(0f),
+            clipBottomPx = safeBottomPx + tiltCornerAllowancePx,
+        )
+    }
+
+    fun sampleHeroLocalRect(): BravaisLocalRectPx? {
+        val ch = reflowController.primary
+        if (!ch.active) return null
+        val heroSlot = if (ch.targetExpandedSlot >= 0) ch.targetExpandedSlot else ch.lastExpandedSlot
+        if (heroSlot !in 0 until BRAVAIS_SLOTS_PER_BLOCK) return null
+        val nowMs = reflowController.frameTickMsState.longValue
+        ch.sampleSlotCellRect(heroSlot, nowMs, rect4)
+        val pan = panState.value
+        val seamWidthDp = seamWidthDpState.value
+        return computeBravaisSlotLocalRectPx(
+            blockCol = ch.blockCol,
+            blockRow = ch.blockRow,
+            cellX = rect4[0],
+            cellY = rect4[1],
+            cellCols = rect4[2],
+            cellRows = rect4[3],
+            panX = pan.x,
+            panY = pan.y,
+            viewportWPx = viewportWPx,
+            viewportHPx = viewportHPx,
+            densityPx = densityPx,
+            isCollectionMode = isCollectionMode && seamWidthDp > 0.01f,
+            seamWidthDp = seamWidthDp,
+            tileScale = s,
+        )
+    }
+
+    val cardFadeSpanProvider: () -> CombinedTileFadeSpan = remember(
+        reflowController,
+        panState,
+        seamWidthDpState,
+        tiltDegState,
+        safeTopDpState,
+        viewportWPx,
+        viewportHPx,
+        edgeBounds,
+        safeLeftPx,
+        safeRightPx,
+        safeTopPx,
+        safeBottomPx,
+        pivotXPx,
+        pivotYPx,
+        padPx,
+        boxWPx,
+        boxHPx,
+        isCollectionMode,
+        densityPx,
+        s,
+    ) {
+        {
+            val rect = sampleHeroLocalRect()
+            val bounds2d = sampleVisibleBounds2D(rect)
+            val tileLeftPx = bounds2d.leftPx
+            val tileTopPx = bounds2d.topPx
+            val tileWPx = bounds2d.widthPx.coerceAtLeast(1f)
+            val tileHPx = bounds2d.heightPx.coerceAtLeast(1f)
+            val liveEdgeTopPx = edgeBounds.liveEdgeTopPx(sampleLiveSafeTopPx())
+            val curTiltDeg = tiltDegState.value
+            CombinedTileFadeSpan(
+                h = computeTileHorizontalFadeSpan(
+                    tileLeftPx = tileLeftPx,
+                    tileTopPx = tileTopPx,
+                    tileWidthPx = tileWPx,
+                    tileHeightPx = tileHPx,
+                    edgeLeftPx = edgeBounds.edgeLeftPx,
+                    edgeRightPx = edgeBounds.edgeRightPx,
+                    fadeWidthPx = edgeBounds.fadeWidthPx,
+                    pivotXPx = pivotXPx,
+                    pivotYPx = pivotYPx,
+                    tiltDeg = curTiltDeg,
+                ),
+                v = computeTileVerticalFadeSpan(
+                    tileLeftPx = tileLeftPx,
+                    tileTopPx = tileTopPx,
+                    tileWidthPx = tileWPx,
+                    tileHeightPx = tileHPx,
+                    edgeTopPx = liveEdgeTopPx,
+                    edgeBottomPx = edgeBounds.edgeBottomPx.coerceAtLeast(liveEdgeTopPx + 1f),
+                    fadeHeightPx = edgeBounds.fadeHeightPx,
+                    pivotXPx = pivotXPx,
+                    pivotYPx = pivotYPx,
+                    tiltDeg = curTiltDeg,
+                ),
+            )
+        }
+    }
+
+    Spacer(
+        modifier = modifier
+            // Zero-recomposition 2D viewport-clamped layout: trims invisible horizontal & vertical
+            // overhang outside [safeLeft..safeRight] × [safeTop..safeBottom] so the elevated +26.dp
+            // node never protrudes past wall bounds or over OffscreenSpineQuickNavPill / chrome bars!
+            .layout { measurable, _ ->
+                val rect = sampleHeroLocalRect()
+                val bounds2d = sampleVisibleBounds2D(rect)
+                if (rect == null || !bounds2d.isVisible) {
+                    val p = measurable.measure(Constraints.fixed(0, 0))
+                    layout(0, 0) {
+                        p.place(-100_000, -100_000)
+                    }
+                } else {
+                    val wPx = bounds2d.widthPx.roundToInt().coerceAtLeast(1)
+                    val hPx = bounds2d.heightPx.roundToInt().coerceAtLeast(1)
+                    val p = measurable.measure(Constraints.fixed(wPx, hPx))
+                    layout(wPx, hPx) {
+                        p.place(
+                            x = (bleedPx + bounds2d.leftPx).roundToInt(),
+                            y = (bleedPx + bounds2d.topPx).roundToInt(),
+                        )
+                    }
+                }
+            }
+            .zOffset {
+                val liftDp = reflowController.samplePrimaryMagneticLiftDp(reflowController.frameTickMsState.longValue)
+                (XrZLayers.WALL_BASE + liftDp).coerceAtMost(XrZLayers.WALL_EXPANDED_CARD_MAX).dp.toPx()
+            }
+            .optimizedEdgeFadeMask(cardFadeSpanProvider)
+            .drawBehind {
+                val ch = reflowController.primary
+                if (!ch.active) return@drawBehind
+                val heroSlot = if (ch.targetExpandedSlot >= 0) ch.targetExpandedSlot else ch.lastExpandedSlot
+                val heroItemIdx = ch.lastExpandedItemIndex
+                if (heroSlot !in 0 until BRAVAIS_SLOTS_PER_BLOCK || heroItemIdx !in displayItems.indices) {
+                    return@drawBehind
+                }
+
+                @Suppress("UNUSED_VARIABLE")
+                val bakeRev = bakeVersionState.intValue + fastTable.bakeRevision.intValue
+                val nowMs = reflowController.frameTickMsState.longValue
+                val localRect = sampleHeroLocalRect() ?: return@drawBehind
+                val bounds2d = sampleVisibleBounds2D(localRect)
+                if (!bounds2d.isVisible) return@drawBehind
+
+                val isCollapsing = ch.targetExpandedSlot < 0
+                val prog = ch.progress(nowMs)
+                val pose = ch.sampleMagneticPose(nowMs)
+
+                val fCols = ch.fromCols[heroSlot].roundToInt()
+                val fRows = ch.fromRows[heroSlot].roundToInt()
+                val tCols = ch.toCols[heroSlot].roundToInt()
+                val tRows = ch.toRows[heroSlot].roundToInt()
+                val fromShapeIdx = findIceSkateShapeIndex(fCols, fRows).coerceAtLeast(0)
+                val targetShapeIdx = findIceSkateShapeIndex(tCols, tRows).coerceAtLeast(0)
+                val item = displayItems[heroItemIdx]
+
+                // Draw card in shifted 2D visible-slice local coordinates so every visible pixel lands
+                // at the EXACT same sub-pixel screen position (0.00px visual shift!).
+                val drawLeft = padPx + bounds2d.drawTranslateXPx
+                val drawTop = padPx + bounds2d.drawTranslateYPx
+                val drawW = localRect.width
+                val drawH = localRect.height
+
+                val nc = drawContext.canvas.nativeCanvas
+                val savedClipCount = nc.save()
+                nc.clipRect(0f, 0f, size.width, size.height)
+                val usePeel3d = abs(pose.rotationXDeg) > 0.03f || abs(pose.rotationYDeg) > 0.03f
+                val savedPeelCount = if (usePeel3d) {
+                    val anchorX = drawLeft + drawW * pose.pivotX
+                    val anchorY = drawTop + drawH * pose.pivotY
+                    peelCamera.save()
+                    peelCamera.rotateX(pose.rotationXDeg)
+                    peelCamera.rotateY(pose.rotationYDeg)
+                    peelCamera.getMatrix(peelMatrix)
+                    peelCamera.restore()
+                    peelMatrix.preTranslate(-anchorX, -anchorY)
+                    peelMatrix.postTranslate(anchorX, anchorY)
+                    // Counter-scale exact projective top-left expansion so the lifting top-left corner
+                    // NEVER protrudes outward into adjacent tiles, clips, or snaps back inward!
+                    peelProbe[0] = drawLeft
+                    peelProbe[1] = drawTop
+                    peelMatrix.mapPoints(peelProbe)
+                    val dxAnchor = (anchorX - drawLeft).coerceAtLeast(1f)
+                    val dyAnchor = (anchorY - drawTop).coerceAtLeast(1f)
+                    val projScaleX = (anchorX - peelProbe[0]) / dxAnchor
+                    val projScaleY = (anchorY - peelProbe[1]) / dyAnchor
+                    val maxOvershoot = maxOf(projScaleX, projScaleY, 1f)
+                    if (maxOvershoot > 1.0005f) {
+                        val comp = 1f / maxOvershoot
+                        peelMatrix.preScale(comp, comp, anchorX, anchorY)
+                    }
+                    val sc = nc.save()
+                    nc.concat(peelMatrix)
+                    sc
+                } else {
+                    -1
+                }
+
+                val settledBmp = if (!isCollapsing && prog >= 0.96f) {
+                    fastTable.getFast(heroItemIdx, targetShapeIdx) ?: fastTable.requestBakeIfNeeded(
+                        context = context,
+                        itemIdx = heroItemIdx,
+                        shapeIdx = targetShapeIdx,
+                        items = displayItems,
+                        density = densityPx,
+                        fontScale = fontScale,
+                        scope = scope,
+                        onBaked = { bakeVersionState.intValue += 1 },
+                    )
+                } else {
+                    null
+                }
+
+                if (settledBmp != null) {
+                    drawImage(
+                        image = settledBmp,
+                        dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                        dstSize = IntSize(
+                            drawW.roundToInt().coerceAtLeast(1),
+                            drawH.roundToInt().coerceAtLeast(1),
+                        ),
+                        alpha = 1f,
+                    )
+                } else {
+                    drawLiveReflowCoverTile(
+                        item = item,
+                        drawLeft = drawLeft,
+                        drawTop = drawTop,
+                        drawW = drawW,
+                        drawH = drawH,
+                        tileAlpha = 1f,
+                        isDaylight = isDaylight,
+                        applyRestingTint = false,
+                        drawStandardBorder = false,
+                        densityPx = densityPx,
+                        tileScale = s,
+                        fontScale = fontScale,
+                        fromShapeIdx = fromShapeIdx,
+                        toShapeIdx = targetShapeIdx,
+                        reflowProgress = prog,
+                        isExpandedFocusCard = !isCollapsing,
+                    )
+                    // On collapse, smoothly re-introduce resting poster veil right as the card lands flush.
+                    if (isCollapsing && posterTintEnabled && !item.isCurrentTrack) {
+                        val restVeilProgress = ((1f - pose.shadowFactor) - 0.15f).coerceIn(0f, 0.85f) / 0.85f
+                        if (restVeilProgress > 0.01f) {
+                            val tintColor = if (isDaylight) BravaisDaylightTileMistColor else BravaisRestTileDimColor
+                            val tintBase = if (isDaylight) BRAVAIS_DAYLIGHT_TILE_MIST_ALPHA else BRAVAIS_REST_TILE_DIM_ALPHA
+                            drawRect(
+                                color = tintColor.copy(alpha = tintBase * restVeilProgress),
+                                topLeft = Offset(drawLeft, drawTop),
+                                size = Size(drawW, drawH),
+                            )
+                        }
+                    }
+                }
+
+                if (item.hasNote) {
+                    val badgeRadiusPx = 3.2f * densityPx * s
+                    val badgeInsetPx = 12f * densityPx * s
+                    val badgeCenter = Offset(
+                        x = drawLeft + badgeInsetPx,
+                        y = drawTop + drawH - badgeInsetPx,
+                    )
+                    drawCircle(
+                        color = (if (isDaylight) Color.White else Color(0xFF0E0E14)).copy(alpha = 0.72f),
+                        radius = badgeRadiusPx + 1.1f * densityPx,
+                        center = badgeCenter,
+                    )
+                    drawCircle(
+                        color = Color(0xFFF6C453),
+                        radius = badgeRadiusPx,
+                        center = badgeCenter,
+                    )
+                }
+
+                // Crisp outer focus frame (fades cleanly out as card settles back into wall on collapse).
+                val focusBorderAlpha = ((pose.shadowFactor - 0.06f) / 0.28f).coerceIn(0f, 1f)
+                if (focusBorderAlpha > 0.01f) {
+                    val outerHairW = 0.75f * densityPx
+                    val rimW = 2.0f * densityPx
+                    val rimOutset = outerHairW * 0.5f
+                    val rimHalf = rimW * 0.5f
+                    val hairColor = (if (isDaylight) Color(0xC8FFFFFF) else Color(0x99000000))
+                    val rimColor = (if (isDaylight) Color(0xEB1C1917) else Color(0xF5F7F4EE))
+                    drawRect(
+                        color = hairColor.copy(alpha = hairColor.alpha * focusBorderAlpha),
+                        topLeft = Offset(drawLeft - rimOutset, drawTop - rimOutset),
+                        size = Size((drawW + outerHairW).coerceAtLeast(1f), (drawH + outerHairW).coerceAtLeast(1f)),
+                        style = Stroke(width = outerHairW),
+                    )
+                    drawRect(
+                        color = rimColor.copy(alpha = rimColor.alpha * focusBorderAlpha),
+                        topLeft = Offset(drawLeft + rimHalf, drawTop + rimHalf),
+                        size = Size((drawW - rimW).coerceAtLeast(1f), (drawH - rimW).coerceAtLeast(1f)),
+                        style = Stroke(width = rimW),
+                    )
+                }
+
+                if (savedPeelCount >= 0) {
+                    nc.restoreToCount(savedPeelCount)
+                }
+                nc.restoreToCount(savedClipCount)
+            },
+    )
 }

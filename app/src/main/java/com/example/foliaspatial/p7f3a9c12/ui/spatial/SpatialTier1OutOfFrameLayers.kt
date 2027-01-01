@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +34,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -42,22 +42,20 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.foliaspatial.p7f3a9c12.model.HanabiColorPreset
 import com.example.foliaspatial.p7f3a9c12.model.LyricAnimationIntensity
 import com.example.foliaspatial.p7f3a9c12.model.MonetPortraitStyle
 import com.example.foliaspatial.p7f3a9c12.model.PlaybackTelemetry
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Continuous phase integrator & asymmetric attack/release FFT envelope holder.
- * All state properties are [mutableFloatStateOf] and are ONLY read inside [DrawScope] or
+ * All state properties are [mutableFloatStateOf] and are ONLY read inside Canvas DrawScope or
  * [Modifier.graphicsLayer], guaranteeing zero parent Compose recomposition at 60/90 Hz.
  */
 @Stable
@@ -144,15 +142,46 @@ private fun smoothAsymmetric(current: Float, target: Float, attack: Float, relea
 // ============================================================================
 
 private const val CLADDAGH_TILT_DEG = -20f
-private const val COS_20 = 0.9396926f
-private const val SIN_20 = 0.34202015f
-private const val COS_20_SQ = COS_20 * COS_20
-private const val SIN_20_SQ = SIN_20 * SIN_20
+private const val CLADDAGH_STEREO_RADIUS_SCALE = 1.24f
+private const val CLADDAGH_COMPANION_RADIUS_SCALE = 0.84f
+private const val CLADDAGH_PERSPECTIVE_K = 0.24f
+private const val CLADDAGH_ELLIPSE_RX_RATIO = 0.72f
+private const val CLADDAGH_ELLIPSE_RY_RATIO = 0.115f
+
+/**
+ * True pinhole-perspective projection of a 3D circular Saturn ring:
+ *   `k = R / D = 0.24`,
+ *   `x(θ) = a0 * sin(θ) / (1 - k * cos(θ))`,
+ *   `y(θ) = b0 * cos(θ) / (1 - k * cos(θ)) - yc`.
+ *
+ * By projective conic identity, this curve is strictly an exact smooth convex ellipse
+ * `((x / a)^2 + (y / b)^2 == 1)` with semi-axes `a = 0.72 * orbitR`, `b = 0.115 * orbitR` —
+ * zero far-arc inward pinch or pointed side corners — while naturally giving orbiting
+ * satellite stars realistic perspective speed (faster across the near arc, slower in back).
+ */
+internal fun sampleCladdaghOrbitPoint(
+    angleRad: Float,
+    cx: Float,
+    cy: Float,
+    orbitR: Float,
+): Offset {
+    val k = CLADDAGH_PERSPECTIVE_K
+    val a = orbitR * CLADDAGH_ELLIPSE_RX_RATIO
+    val b = orbitR * CLADDAGH_ELLIPSE_RY_RATIO
+    val oneMinusK2 = 1f - k * k
+    val a0 = a * kotlin.math.sqrt(oneMinusK2)
+    val b0 = b * oneMinusK2
+    val yc = b * k
+    val cosA = cos(angleRad.toDouble()).toFloat()
+    val sinA = sin(angleRad.toDouble()).toFloat()
+    val denom = (1f - k * cosA).coerceAtLeast(0.25f)
+    val x = (a0 * sinA) / denom
+    val y = (b0 * cosA) / denom - yc
+    return Offset(cx + x, cy + y)
+}
 
 @Stable
 private class CladdaghStrokeCache(
-    val farPrimary: Stroke,
-    val harmonicInner: Stroke,
     val nearOuterGlow: Stroke,
     val nearMidGlow: Stroke,
     val nearCore: Stroke,
@@ -179,6 +208,7 @@ internal fun CladdaghOutOfFrameOrbitLayer(
     telemetryFlow: StateFlow<PlaybackTelemetry>,
     showAxisLine: Boolean = true,
     isPlaying: Boolean = true,
+    isCompanionContainer: Boolean = false,
     inkColor: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
@@ -200,8 +230,6 @@ internal fun CladdaghOutOfFrameOrbitLayer(
     val strokes = remember(density) {
         with(density) {
             CladdaghStrokeCache(
-                farPrimary = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round),
-                harmonicInner = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round),
                 nearOuterGlow = Stroke(width = 4.6.dp.toPx(), cap = StrokeCap.Round),
                 nearMidGlow = Stroke(width = 2.7.dp.toPx(), cap = StrokeCap.Round),
                 nearCore = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round),
@@ -253,16 +281,24 @@ internal fun CladdaghOutOfFrameOrbitLayer(
         )
     }
     val starPath = remember { Path() }
+    val orbitPath = remember { Path() }
+    val cometPath = remember { Path() }
+    var cachedOrbitW by remember { mutableFloatStateOf(-1f) }
+    var cachedOrbitH by remember { mutableFloatStateOf(-1f) }
+    var cachedOrbitR by remember { mutableFloatStateOf(-1f) }
+    var cachedRingDrop by remember { mutableFloatStateOf(-1f) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val hostW = maxWidth + 16.dp + rightProtrudeDp
-        val hostH = (maxHeight * 0.86f).coerceAtMost(540.dp)
-        val topOffset = (maxHeight - hostH) * 0.5f
+        val stageWidthDpVal = maxWidth.value
+        val hostOffsetX = if (isCompanionContainer) 0.dp else (-16).dp
+        val hostW = if (isCompanionContainer) maxWidth else maxWidth + 16.dp + rightProtrudeDp
+        val hostH = if (isCompanionContainer) maxHeight else (maxHeight * 0.86f).coerceAtMost(540.dp)
+        val topOffset = if (isCompanionContainer) 0.dp else (maxHeight - hostH) * 0.5f
 
         Box(
             modifier = Modifier
                 .outOfFrameStageHost(
-                    offsetX = (-16).dp,
+                    offsetX = hostOffsetX,
                     offsetY = topOffset,
                     width = hostW,
                     height = hostH,
@@ -277,76 +313,105 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                 val cx = w * 0.5f
                 val cy = h * 0.5f
                 val center = Offset(cx, cy)
+                val effectiveTiltDeg = if (isCompanionContainer) 0f else CLADDAGH_TILT_DEG
+                // Drop the glowing Saturn orbit + satellites along the polar normal (+Y in rotated space)
+                // while Plane 2 lifts lyrics symmetrically along `-Y`, threading the ring cleanly through
+                // the gap between Line 1 (original lyric) and Line 2 (translation), slightly above gap center.
+                val ringAxialDropPx = if (isCompanionContainer) 17.dp.toPx() else 25.dp.toPx()
+                val ringCy = cy + ringAxialDropPx
 
                 val t = driver.phase.floatValue
                 val bass = driver.smoothBass.floatValue
                 val vocal = driver.smoothVocal.floatValue
 
-                // Analytic -20° rotated ellipse fitting so left & right tilted apices reach cleanly to
-                // `halfW - margin` (~14..16dp outside the stage borders into XR air) while top & bottom
-                // stay strictly within `halfH - margin` (>45dp inside stage top & bottom, zero clipping).
-                val starSafePad = 8.5.dp.toPx()
-                val targetYMax = (h * 0.5f - starSafePad).coerceAtLeast(48f)
-                val targetXMax = (w * 0.5f - starSafePad)
-                    .coerceAtMost(targetYMax / 0.395f)
-                    .coerceAtLeast(64f)
-
-                val denom = (COS_20_SQ - SIN_20_SQ).coerceAtLeast(0.1f)
-                val maxAllowedRySq = ((targetYMax * targetYMax * COS_20_SQ - targetXMax * targetXMax * SIN_20_SQ) / denom)
-                    .coerceAtLeast(24.dp.toPx() * 24.dp.toPx())
-                val maxAllowedRy = sqrt(maxAllowedRySq)
-
-                val baseRxApprox = w * 0.485f
-                val ry = (h * 0.37f)
-                    .coerceAtMost(baseRxApprox * 0.62f)
-                    .coerceAtMost(maxAllowedRy)
-                val rx = sqrt(((targetXMax * targetXMax - ry * ry * SIN_20_SQ) / COS_20_SQ).coerceAtLeast(64f))
-
-                val ovalTopLeft = Offset(cx - rx, cy - ry)
-                val ovalSize = Size(rx * 2f, ry * 2f)
-
-                val rxInner = rx * 0.92f
-                val ryInner = ry * 0.90f
-                val innerTopLeft = Offset(cx - rxInner, cy - ryInner)
-                val innerSize = Size(rxInner * 2f, ryInner * 2f)
-
-                // Subtle counter-tilted secondary harmonic inner ring (-16.5°)
-                val strokeBoost = if (palette.isDaylight) 1.35f else 1.0f
-                rotate(degrees = CLADDAGH_TILT_DEG + 3.5f, pivot = center) {
-                    drawArc(
-                        color = inkColor.copy(alpha = (0.10f * strokeBoost).coerceAtMost(0.32f)),
-                        startAngle = 180f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = innerTopLeft,
-                        size = innerSize,
-                        style = strokes.harmonicInner,
-                    )
-                    drawArc(
-                        color = (if (palette.isDaylight) palette.inkSecondary else palette.primary).copy(alpha = 0.18f),
-                        startAngle = 0f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = innerTopLeft,
-                        size = innerSize,
-                        style = strokes.harmonicInner,
-                    )
+                // Match Plane 2 `VisualizerCladdagh-tfL6NfEI.js`'s EXACT perspective-pinched orbital
+                // locus 1:1 across all window sizes and drawer states:
+                //   `x(θ) = sin(θ) * R * (0.35 + 0.65 * ((cos(θ) + 1) / 2)^1.2)`
+                //   `y(θ) = cos(θ) * (0.09 * R)`
+                val starSafePad = 10.dp.toPx()
+                val targetYMax = (h * 0.5f - starSafePad - ringAxialDropPx).coerceAtLeast(48f)
+                val targetXMax = (w * 0.5f - starSafePad).coerceAtLeast(64f)
+                val maxOrbitRForBox = if (isCompanionContainer) {
+                    minOf(targetXMax / (CLADDAGH_ELLIPSE_RX_RATIO + 0.02f), targetYMax / (CLADDAGH_ELLIPSE_RY_RATIO + 0.04f))
+                        .coerceAtLeast(96.dp.toPx())
+                } else {
+                    minOf(targetXMax / 0.72f, targetYMax / 0.35f).coerceAtLeast(96.dp.toPx())
                 }
 
-                // Primary -20° planetary orbit + central audio-reactive glow axis + orbiting satellites
-                rotate(degrees = CLADDAGH_TILT_DEG, pivot = center) {
-                    // 1. Far upper half-arc (180°..360°): receded atmospheric depth
-                    drawArc(
-                        color = inkColor.copy(alpha = (0.22f * strokeBoost).coerceAtMost(0.46f)),
-                        startAngle = 180f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
-                        style = strokes.farPrimary,
-                    )
+                val effectiveRadiusScale = if (isCompanionContainer) {
+                    CLADDAGH_COMPANION_RADIUS_SCALE
+                } else {
+                    CLADDAGH_STEREO_RADIUS_SCALE
+                }
+                val webRxDp = minOf(stageWidthDpVal * 0.44f, 560f) * effectiveRadiusScale
+                val orbitR = (webRxDp * 1.03f).dp.toPx().coerceIn(96.dp.toPx(), maxOrbitRForBox)
+                val ry = orbitR * CLADDAGH_ELLIPSE_RY_RATIO
 
-                    // 2. Audio-reactive central polar luminous axis beam (`showAxisLine`, rotated +90° to polar/minor axis)
+                if (abs(cachedOrbitW - w) > 0.5f ||
+                    abs(cachedOrbitH - h) > 0.5f ||
+                    abs(cachedOrbitR - orbitR) > 0.5f ||
+                    abs(cachedRingDrop - ringAxialDropPx) > 0.5f
+                ) {
+                    orbitPath.rewind()
+                    val steps = 96
+                    for (i in 0..steps) {
+                        val a = (i.toFloat() / steps.toFloat()) * (2f * PI.toFloat())
+                        val pt = sampleCladdaghOrbitPoint(a, cx, ringCy, orbitR)
+                        if (i == 0) orbitPath.moveTo(pt.x, pt.y) else orbitPath.lineTo(pt.x, pt.y)
+                    }
+                    orbitPath.close()
+                    cachedOrbitW = w
+                    cachedOrbitH = h
+                    cachedOrbitR = orbitR
+                    cachedRingDrop = ringAxialDropPx
+                }
+
+                // Single cohesive -20° perspective planetary orbit (removed counter-tilted -16.5° faint grey
+                // inner harmonic hairline so no stray grey oval outline ever floats around the lyrics!).
+                val strokeBoost = if (palette.isDaylight) 1.35f else 1.0f
+                val orbitFarColor = lerp(accentTone, inkColor, 0.32f)
+                    .copy(alpha = (0.28f * strokeBoost).coerceAtMost(0.48f))
+                val orbitMidColor = lerp(inkColor, accentTone, 0.56f)
+                    .copy(alpha = (0.50f * strokeBoost).coerceAtMost(0.70f))
+                val orbitNearColor = accentTone.copy(alpha = 0.82f)
+                val orbitCoreGrad = Brush.verticalGradient(
+                    0.00f to orbitFarColor,
+                    0.35f to lerp(orbitFarColor, orbitMidColor, 0.55f),
+                    0.50f to orbitMidColor,
+                    0.72f to lerp(orbitMidColor, orbitNearColor, 0.72f),
+                    1.00f to orbitNearColor,
+                    startY = ringCy - ry,
+                    endY = ringCy + ry,
+                )
+                val orbitOuterGlowGrad = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.26f to Color.Transparent,
+                    0.50f to accentTone.copy(alpha = (0.08f + bass * 0.04f)),
+                    0.78f to accentTone.copy(alpha = (0.18f + bass * 0.08f)),
+                    1.00f to accentTone.copy(alpha = (0.24f + bass * 0.10f)),
+                    startY = ringCy - ry,
+                    endY = ringCy + ry,
+                )
+                val orbitMidGlowGrad = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.22f to Color.Transparent,
+                    0.50f to accentTone.copy(alpha = 0.16f),
+                    0.78f to accentTone.copy(alpha = 0.36f),
+                    1.00f to accentTone.copy(alpha = 0.44f),
+                    startY = ringCy - ry,
+                    endY = ringCy + ry,
+                )
+                val orbitHighlightGrad = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.46f to Color.Transparent,
+                    0.76f to inkColor.copy(alpha = if (palette.isDaylight) 0.18f else 0.24f),
+                    1.00f to inkColor.copy(alpha = if (palette.isDaylight) 0.34f else 0.42f),
+                    startY = ringCy - ry,
+                    endY = ringCy + ry,
+                )
+
+                rotate(degrees = effectiveTiltDeg, pivot = center) {
+                    // 1. Audio-reactive central polar luminous axis beam (`showAxisLine`, rotated +90° to polar/minor axis)
                     if (showAxisLine) {
                         val axisHalfLen = ((216f + bass * 92f) * 0.5f).dp.toPx().coerceAtMost(ry * 1.15f)
                         val coreThickPx = (1.6f + bass * 1.25f + vocal * 0.65f).coerceIn(1.6f, 3.4f).dp.toPx()
@@ -354,7 +419,7 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                         val haloRadiusPx = (30f + bass * 22f + vocal * 14f).dp.toPx()
 
                         withTransform({
-                            translate(left = cx, top = cy)
+                            translate(left = cx, top = ringCy)
                             rotate(degrees = 90f, pivot = Offset.Zero)
                             val s = haloRadiusPx / 100f
                             scale(scaleX = s, scaleY = s * 0.58f, pivot = Offset.Zero)
@@ -367,7 +432,7 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                         }
 
                         withTransform({
-                            translate(left = cx, top = cy)
+                            translate(left = cx, top = ringCy)
                             rotate(degrees = 90f, pivot = Offset.Zero)
                             scale(scaleX = axisHalfLen / 100f, scaleY = glowThickPx / 20f, pivot = Offset.Zero)
                         }) {
@@ -380,7 +445,7 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                         }
 
                         withTransform({
-                            translate(left = cx, top = cy)
+                            translate(left = cx, top = ringCy)
                             rotate(degrees = 90f, pivot = Offset.Zero)
                             scale(scaleX = axisHalfLen / 100f, scaleY = coreThickPx / 20f, pivot = Offset.Zero)
                         }) {
@@ -393,90 +458,59 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                         }
                     }
 
-                    // 3. Near lower half-arc (0°..180°): luminous stereo foreground glow + crisp core
-                    drawArc(
-                        color = accentTone.copy(alpha = 0.22f + bass * 0.10f),
-                        startAngle = 0f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
+                    // 2. Seamless full-360° perspective-pinched planetary orbit with continuous far-to-near depth shading
+                    drawPath(
+                        path = orbitPath,
+                        brush = orbitOuterGlowGrad,
                         style = strokes.nearOuterGlow,
                     )
-                    drawArc(
-                        color = accentTone.copy(alpha = 0.44f),
-                        startAngle = 0f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
+                    drawPath(
+                        path = orbitPath,
+                        brush = orbitMidGlowGrad,
                         style = strokes.nearMidGlow,
                     )
-                    drawArc(
-                        color = accentTone.copy(alpha = 0.76f),
-                        startAngle = 0f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
+                    drawPath(
+                        path = orbitPath,
+                        brush = orbitCoreGrad,
                         style = strokes.nearCore,
                     )
-                    drawArc(
-                        color = inkColor.copy(alpha = if (palette.isDaylight) 0.34f else 0.42f),
-                        startAngle = 14f,
-                        sweepAngle = 152f,
-                        useCenter = false,
-                        topLeft = ovalTopLeft,
-                        size = ovalSize,
+                    drawPath(
+                        path = orbitPath,
+                        brush = orbitHighlightGrad,
                         style = strokes.nearHighlight,
                     )
 
-                    // 4. Two orbiting satellite star nodes + 18° trailing comet arcs
-                    val baseTheta = t * 0.52f
+                    // 4. Two orbiting satellite star nodes + 18° trailing comet arcs along the exact pinched track
+                    val baseTheta = -t * 0.52f
+                    val trailRadTail = Math.toRadians(18.0).toFloat()
+                    val trailRadMid = Math.toRadians(11.0).toFloat()
+                    val trailRadHead = Math.toRadians(5.0).toFloat()
                     for (satIdx in 0 until 2) {
                         val theta = if (satIdx == 0) baseTheta else baseTheta + PI.toFloat()
                         val cosT = cos(theta.toDouble()).toFloat()
-                        val sinT = sin(theta.toDouble()).toFloat()
-                        // sinT > 0 is on the near lower half-arc; sinT < 0 is on the far upper half-arc
-                        val nearDepth = (0.5f + 0.5f * sinT).coerceIn(0f, 1f)
+                        // cosT > 0 is on the near lower half-arc; cosT < 0 is on the far upper half-arc
+                        val nearDepth = ((cosT + 1f) * 0.5f).coerceIn(0f, 1f)
                         val brightness = 0.44f + 0.56f * nearDepth
                         val satColor = if (satIdx == 0) accentTone else lerp(inkColor, palette.primary, 0.35f)
 
-                        val headDeg = Math.toDegrees(theta.toDouble()).toFloat()
-                        // 3-step graduated 18° trailing comet arc
-                        drawArc(
-                            color = satColor.copy(alpha = 0.16f * brightness),
-                            startAngle = headDeg - 18f,
-                            sweepAngle = 18f,
-                            useCenter = false,
-                            topLeft = ovalTopLeft,
-                            size = ovalSize,
-                            style = strokes.cometTail,
-                        )
-                        drawArc(
-                            color = satColor.copy(alpha = 0.36f * brightness),
-                            startAngle = headDeg - 11f,
-                            sweepAngle = 11f,
-                            useCenter = false,
-                            topLeft = ovalTopLeft,
-                            size = ovalSize,
-                            style = strokes.cometMid,
-                        )
-                        drawArc(
-                            color = inkColor.copy(alpha = 0.68f * brightness),
-                            startAngle = headDeg - 5f,
-                            sweepAngle = 5f,
-                            useCenter = false,
-                            topLeft = ovalTopLeft,
-                            size = ovalSize,
-                            style = strokes.cometHead,
-                        )
+                        fun drawPinchedCometArc(spanRad: Float, color: Color, style: Stroke) {
+                            cometPath.rewind()
+                            val segs = 10
+                            for (k in 0..segs) {
+                                val a = theta + spanRad * (1f - k.toFloat() / segs.toFloat())
+                                val pt = sampleCladdaghOrbitPoint(a, cx, ringCy, orbitR)
+                                if (k == 0) cometPath.moveTo(pt.x, pt.y) else cometPath.lineTo(pt.x, pt.y)
+                            }
+                            drawPath(path = cometPath, color = color, style = style)
+                        }
 
-                        val sx = cx + rx * cosT
-                        val sy = cy + ry * sinT
-                        val starCenter = Offset(sx, sy)
-                        val starScale = 0.80f + 0.34f * nearDepth + bass * 0.12f
-                        val starR = (6.8f * starScale).dp.toPx()
+                        drawPinchedCometArc(trailRadTail, satColor.copy(alpha = 0.16f * brightness), strokes.cometTail)
+                        drawPinchedCometArc(trailRadMid, satColor.copy(alpha = 0.36f * brightness), strokes.cometMid)
+                        drawPinchedCometArc(trailRadHead, inkColor.copy(alpha = 0.68f * brightness), strokes.cometHead)
+
+                        val starCenter = sampleCladdaghOrbitPoint(theta, cx, ringCy, orbitR)
+                        val starScale = 0.72f + 0.40f * nearDepth + bass * 0.12f
+                        val starR = (6.4f * starScale).dp.toPx()
 
                         // Soft radial star bloom + crisp 4-point star core
                         drawCircle(
@@ -489,402 +523,19 @@ internal fun CladdaghOutOfFrameOrbitLayer(
                             radius = starR * 0.78f,
                             center = starCenter,
                         )
-                        drawFourPointStarPath(
-                            reusablePath = starPath,
-                            center = starCenter,
+                        drawFourPointSparkle(
+                            cx = starCenter.x,
+                            cy = starCenter.y,
                             radius = starR,
                             color = lerp(satColor, inkColor, 0.48f).copy(alpha = (0.62f + 0.36f * nearDepth).coerceIn(0f, 1f)),
+                            innerRatio = 0.25f,
+                            reusablePath = starPath,
                         )
                     }
                 }
             }
         }
     }
-}
-
-private fun DrawScope.drawFourPointStarPath(
-    reusablePath: Path,
-    center: Offset,
-    radius: Float,
-    color: Color,
-) {
-    val inner = radius * 0.25f
-    reusablePath.reset()
-    reusablePath.moveTo(center.x, center.y - radius)
-    reusablePath.lineTo(center.x + inner, center.y - inner)
-    reusablePath.lineTo(center.x + radius, center.y)
-    reusablePath.lineTo(center.x + inner, center.y + inner)
-    reusablePath.lineTo(center.x, center.y + radius)
-    reusablePath.lineTo(center.x - inner, center.y + inner)
-    reusablePath.lineTo(center.x - radius, center.y)
-    reusablePath.lineTo(center.x - inner, center.y - inner)
-    reusablePath.close()
-    drawPath(path = reusablePath, color = color)
-}
-
-// ============================================================================
-// 2. Hanabi (`花火`) — Restrained Out-of-Frame Rim Micro-Sparks & Corner Hairlines
-// ============================================================================
-
-private const val HANABI_RIM_SPARK_COUNT = 24
-private const val HANABI_RIM_EMBER_COUNT = 28
-
-private data class HanabiRimSparkSpec(
-    val edge: Int, // 0=top, 1=bottom, 2=left, 3=right
-    val alongFrac: Float, // 0..1 along that edge
-    val rimOffsetDp: Float, // negative = outside stage border (-14..0), positive = slight inside (0..12)
-    val radiusDp: Float,
-    val periodSec: Float,
-    val phaseOffset: Float,
-    val colorSlot: Int,
-)
-
-private data class HanabiRimEmberSpec(
-    val edge: Int,
-    val alongFrac: Float,
-    val rimOffsetDp: Float,
-    val sizeDp: Float,
-    val driftSpeed: Float,
-    val phaseOffset: Float,
-    val colorSlot: Int,
-)
-
-private val VividCoralGold = Color(0xFFFFB347)
-private val VividSakuraRose = Color(0xFFFF6B9D)
-private val VividCyanIce = Color(0xFF64DFDF)
-private val VividVioletStar = Color(0xFFC77DFF)
-private val WarmHanabiIvory = Color(0xFFFFF3D6)
-
-private fun hanabiHash01(idx: Int, salt: Int): Float {
-    var n = idx * 374761393 + salt * 668265263 + 1442695041
-    n = (n xor (n ushr 13)) * 1274126177
-    n = n xor (n ushr 16)
-    return ((n and 0x7FFFFFFF).toFloat() / 2147483647f).coerceIn(0f, 1f)
-}
-
-private val HanabiRimSparks: Array<HanabiRimSparkSpec> = Array(HANABI_RIM_SPARK_COUNT) { i ->
-    val edge = i % 4
-    val rAlong = hanabiHash01(i, 11)
-    val rOff = hanabiHash01(i, 29)
-    val rSize = hanabiHash01(i, 47)
-    val rPeriod = hanabiHash01(i, 71)
-    val rPhase = hanabiHash01(i, 97)
-    HanabiRimSparkSpec(
-        edge = edge,
-        alongFrac = 0.08f + rAlong * 0.84f,
-        // Straddle the stage border: -11dp outside to +10dp inside (~32dp rim envelope with rays)
-        rimOffsetDp = -10.5f + rOff * 20.5f,
-        radiusDp = 2.6f + rSize * 2.8f,
-        periodSec = 3.6f + rPeriod * 3.0f,
-        phaseOffset = rPhase * 6.28318f,
-        colorSlot = i % 4,
-    )
-}
-
-private val HanabiRimEmbers: Array<HanabiRimEmberSpec> = Array(HANABI_RIM_EMBER_COUNT) { i ->
-    val edge = i % 4
-    val rAlong = hanabiHash01(i + 100, 17)
-    val rOff = hanabiHash01(i + 100, 37)
-    val rSize = hanabiHash01(i + 100, 59)
-    val rSpeed = hanabiHash01(i + 100, 83)
-    val rPhase = hanabiHash01(i + 100, 107)
-    HanabiRimEmberSpec(
-        edge = edge,
-        alongFrac = 0.05f + rAlong * 0.90f,
-        rimOffsetDp = -12.0f + rOff * 24.0f,
-        sizeDp = 0.95f + rSize * 1.15f,
-        driftSpeed = 0.14f + rSpeed * 0.22f,
-        phaseOffset = rPhase * 6.28318f,
-        colorSlot = (i + 1) % 4,
-    )
-}
-
-/**
- * Tier-1 Restrained Out-of-Frame XR Midground Layer for `花火 (Hanabi)`:
- * - Plane 2 Web `Hanabi` owns 100% of the authentic interior lyric blocks, collages, and 14 firework types.
- * - This layer renders ONLY restrained periphery micro-sparks, delicate star embers, and subtle
- *   corner festival hairlines inside the outer `~32.dp` rim straddling/protruding `~14.dp` outside the
- *   stage frame edges (respecting `rightOutOfFrameAllowed`) for delicate binocular depth without
- *   obscuring or competing with the inner scene.
- */
-@Composable
-internal fun HanabiOutOfFrameFireworksLayer(
-    palette: CoverFluidPalette,
-    colorPreset: HanabiColorPreset,
-    midZMod: Modifier,
-    rightOutOfFrameAllowed: Boolean,
-    telemetryFlow: StateFlow<PlaybackTelemetry>,
-    isPlaying: Boolean = true,
-    modifier: Modifier = Modifier,
-) {
-    val driver = rememberTier1FrameDriver(
-        telemetryFlow = telemetryFlow,
-        baseSpeed = 1.0f,
-        audioSpeed = 0.18f,
-        isPlaying = isPlaying,
-        pausedSpeedMultiplier = 0f,
-        keepRawTimeOnPause = false,
-    )
-    val rightBleedDp by animateDpAsState(
-        targetValue = if (rightOutOfFrameAllowed) 16.dp else 12.dp,
-        animationSpec = tween(durationMillis = 240),
-        label = "hanabiRightBleed",
-    )
-
-    val rimPalette = remember(palette, colorPreset) {
-        when (colorPreset) {
-            HanabiColorPreset.THEME -> arrayOf(
-                palette.accent,
-                WarmHanabiIvory,
-                palette.primary,
-                palette.secondary,
-            )
-            HanabiColorPreset.VIVID -> arrayOf(
-                VividCoralGold,
-                VividSakuraRose,
-                VividCyanIce,
-                VividVioletStar,
-            )
-            HanabiColorPreset.MIXED -> arrayOf(
-                lerp(palette.accent, VividCoralGold, 0.45f),
-                WarmHanabiIvory,
-                lerp(palette.primary, VividSakuraRose, 0.42f),
-                lerp(palette.secondary, VividCyanIce, 0.40f),
-            )
-        }
-    }
-
-    val sparkPath = remember { Path() }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val hostW = (maxWidth + 16.dp + rightBleedDp).coerceAtLeast(1.dp)
-        val hostH = (maxHeight + 32.dp).coerceAtLeast(1.dp)
-
-        Box(
-            modifier = Modifier
-                .outOfFrameStageHost(
-                    offsetX = (-16).dp,
-                    offsetY = (-16).dp,
-                    width = hostW,
-                    height = hostH,
-                )
-                .then(midZMod),
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                if (w <= 64f || h <= 64f) return@Canvas
-
-                val leftBleedPx = 16.dp.toPx()
-                val topBleedPx = 16.dp.toPx()
-                val bottomBleedPx = 16.dp.toPx()
-                val rightBleedPx = rightBleedDp.toPx()
-
-                val stageLeft = leftBleedPx
-                val stageTop = topBleedPx
-                val stageRight = (w - rightBleedPx).coerceAtLeast(stageLeft + 120f)
-                val stageBottom = (h - bottomBleedPx).coerceAtLeast(stageTop + 120f)
-                val stageW = stageRight - stageLeft
-                val stageH = stageBottom - stageTop
-
-                val t = driver.phase.floatValue
-                val rawT = driver.rawTime.floatValue
-                val bass = driver.smoothBass.floatValue
-                val treble = driver.smoothTreble.floatValue
-                val vocal = driver.smoothVocal.floatValue
-                val edgeSoftBandPx = 4.5.dp.toPx()
-
-                // 1. Subtle Corner Festival Hairlines straddling ~10..12.dp outside the stage corners
-                val cornerOutPx = 10.5.dp.toPx()
-                val armHPx = 26.dp.toPx()
-                val armVPx = 22.dp.toPx()
-                val innerStepPx = 5.dp.toPx()
-                val innerArmPx = 11.dp.toPx()
-                val miterGapPx = 3.dp.toPx()
-                val hairlineSW = 1.0.dp.toPx()
-                val fineSW = 0.75.dp.toPx()
-                val cornerBreath = (0.78f + 0.22f * sin(rawT * 1.15f) + bass * 0.14f).coerceIn(0.6f, 1.1f)
-                val cornerCol = rimPalette[0].copy(alpha = (0.42f * cornerBreath).coerceIn(0f, 0.72f))
-                val cornerIvory = WarmHanabiIvory.copy(alpha = (0.30f * cornerBreath).coerceIn(0f, 0.56f))
-
-                // If right edge is retracted (!rightOutOfFrameAllowed), clamp right rail inside canvas cleanly
-                val rightCornerOutPx = if (rightOutOfFrameAllowed) cornerOutPx else 8.5.dp.toPx()
-                val rightFrameX = (stageRight + rightCornerOutPx).coerceAtMost(w - 2.dp.toPx())
-                val leftFrameX = (stageLeft - cornerOutPx).coerceAtLeast(2.dp.toPx())
-                val topFrameY = (stageTop - cornerOutPx).coerceAtLeast(2.dp.toPx())
-                val bottomFrameY = (stageBottom + cornerOutPx).coerceAtMost(h - 2.dp.toPx())
-
-                for (c in 0 until 4) {
-                    val sx = if (c % 2 == 0) 1f else -1f
-                    val sy = if (c < 2) 1f else -1f
-                    val vx = if (sx > 0f) leftFrameX else rightFrameX
-                    val vy = if (sy > 0f) topFrameY else bottomFrameY
-
-                    // Outer festival bracket with delicate miter gap
-                    drawLine(
-                        color = cornerCol,
-                        start = Offset(vx + sx * miterGapPx, vy),
-                        end = Offset(vx + sx * (miterGapPx + armHPx), vy),
-                        strokeWidth = hairlineSW,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = cornerCol,
-                        start = Offset(vx, vy + sy * miterGapPx),
-                        end = Offset(vx, vy + sy * (miterGapPx + armVPx)),
-                        strokeWidth = hairlineSW,
-                        cap = StrokeCap.Round,
-                    )
-                    // Subtle secondary inner tick
-                    val ivx = vx + sx * innerStepPx
-                    val ivy = vy + sy * innerStepPx
-                    drawLine(
-                        color = cornerIvory,
-                        start = Offset(ivx, ivy),
-                        end = Offset(ivx + sx * innerArmPx, ivy),
-                        strokeWidth = fineSW,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = cornerIvory,
-                        start = Offset(ivx, ivy),
-                        end = Offset(ivx, ivy + sy * innerArmPx),
-                        strokeWidth = fineSW,
-                        cap = StrokeCap.Round,
-                    )
-                    // Delicate corner star ember accent
-                    val starR = (3.4f + bass * 1.4f + 0.6f * sin(rawT * 2.2f + c * 1.57f)).dp.toPx()
-                    drawFourPointStarPath(
-                        reusablePath = sparkPath,
-                        center = Offset(vx + sx * 1.2.dp.toPx(), vy + sy * 1.2.dp.toPx()),
-                        radius = starR,
-                        color = (if (c % 2 == 0) rimPalette[0] else WarmHanabiIvory)
-                            .copy(alpha = (0.62f * cornerBreath).coerceIn(0f, 0.90f)),
-                    )
-                }
-
-                // 2. Restrained Periphery Micro-Sparks along the outer ~32.dp rim
-                val driftPx = 2.6.dp.toPx()
-                val rightClampFactor = if (rightOutOfFrameAllowed) 1f else 0.25f
-                val rightRimAnchorX = if (rightOutOfFrameAllowed) {
-                    stageRight
-                } else {
-                    minOf(stageRight, w - 4.dp.toPx())
-                }
-                for (i in HanabiRimSparks.indices) {
-                    val s = HanabiRimSparks[i]
-                    val col = rimPalette[s.colorSlot]
-                    val cycle = ((t / s.periodSec) + s.phaseOffset / (2f * PI.toFloat()))
-                    val u = cycle - floor(cycle.toDouble()).toFloat()
-                    // Calm breathing sparkle envelope: soft fade-in, crisp peak, graceful fade-out
-                    val env = sin((u * PI).toDouble()).toFloat().pow(1.6f).coerceIn(0f, 1f)
-                    val sparkAlpha = env * (0.28f + 0.44f * treble + 0.22f * vocal)
-                    if (sparkAlpha < 0.025f) continue
-
-                    val offsetPx = s.rimOffsetDp.dp.toPx()
-                    val sway = sin((rawT * 0.7f + s.phaseOffset).toDouble()).toFloat() * driftPx
-                    val sxPos: Float
-                    val syPos: Float
-                    when (s.edge) {
-                        0 -> { // Top rim
-                            sxPos = (stageLeft + stageW * s.alongFrac + sway).coerceAtMost(rightRimAnchorX - 4.dp.toPx())
-                            syPos = stageTop + offsetPx
-                        }
-                        1 -> { // Bottom rim
-                            sxPos = (stageLeft + stageW * s.alongFrac - sway).coerceAtMost(rightRimAnchorX - 4.dp.toPx())
-                            syPos = stageBottom - offsetPx
-                        }
-                        2 -> { // Left rim
-                            sxPos = stageLeft + offsetPx
-                            syPos = stageTop + stageH * s.alongFrac + sway
-                        }
-                        else -> { // Right rim (retracted inward gracefully when drawer is open)
-                            val clampedOff = if (offsetPx < 0f) offsetPx * rightClampFactor else offsetPx
-                            sxPos = rightRimAnchorX - clampedOff
-                            syPos = stageTop + stageH * s.alongFrac - sway
-                        }
-                    }
-
-                    val edgeGuard = computeBoxEdgeAlpha(sxPos, syPos, w, h, edgeSoftBandPx)
-                    val finalAlpha = (sparkAlpha * edgeGuard).coerceIn(0f, 0.86f)
-                    if (finalAlpha < 0.02f) continue
-
-                    val r = (s.radiusDp * (0.68f + 0.42f * env + bass * 0.16f)).dp.toPx()
-                    val pt = Offset(sxPos, syPos)
-
-                    // Tiny soft micro-halo + crisp 4-point star glint
-                    drawCircle(
-                        color = col.copy(alpha = finalAlpha * 0.26f),
-                        radius = r * 1.45f,
-                        center = pt,
-                    )
-                    drawFourPointStarPath(
-                        reusablePath = sparkPath,
-                        center = pt,
-                        radius = r,
-                        color = lerp(col, WarmHanabiIvory, 0.48f).copy(alpha = finalAlpha),
-                    )
-                }
-
-                // 3. Delicate Drifting Star Embers confined strictly to the outer rim band
-                for (i in HanabiRimEmbers.indices) {
-                    val e = HanabiRimEmbers[i]
-                    val col = rimPalette[e.colorSlot]
-                    val twinkle = (0.35f + 0.65f * (0.5f + 0.5f * sin((rawT * (2.6f + e.driftSpeed * 4f) + e.phaseOffset).toDouble()).toFloat()))
-                    val eAlphaBase = twinkle * (0.24f + 0.34f * bass + 0.18f * treble)
-                    if (eAlphaBase < 0.03f) continue
-
-                    val floatShift = ((rawT * e.driftSpeed * 6f + e.phaseOffset) % 10f) - 5f
-                    val floatPx = floatShift.dp.toPx()
-                    val offsetPx = e.rimOffsetDp.dp.toPx()
-                    val ex: Float
-                    val ey: Float
-                    when (e.edge) {
-                        0 -> {
-                            ex = (stageLeft + stageW * e.alongFrac).coerceAtMost(rightRimAnchorX - 4.dp.toPx())
-                            ey = stageTop + offsetPx - floatPx * 0.45f
-                        }
-                        1 -> {
-                            ex = (stageLeft + stageW * e.alongFrac).coerceAtMost(rightRimAnchorX - 4.dp.toPx())
-                            ey = stageBottom - offsetPx + floatPx * 0.45f
-                        }
-                        2 -> {
-                            ex = stageLeft + offsetPx - floatPx * 0.45f
-                            ey = stageTop + stageH * e.alongFrac + floatPx * 0.55f
-                        }
-                        else -> {
-                            val clampedOff = if (offsetPx < 0f) offsetPx * rightClampFactor else offsetPx
-                            ex = rightRimAnchorX - clampedOff - floatPx * 0.35f * rightClampFactor
-                            ey = stageTop + stageH * e.alongFrac - floatPx * 0.55f
-                        }
-                    }
-
-                    val edgeGuard = computeBoxEdgeAlpha(ex, ey, w, h, edgeSoftBandPx)
-                    val finalAlpha = (eAlphaBase * edgeGuard).coerceIn(0f, 0.78f)
-                    if (finalAlpha < 0.025f) continue
-
-                    val dotR = (e.sizeDp * (0.85f + 0.25f * twinkle)).dp.toPx()
-                    drawCircle(
-                        color = col.copy(alpha = finalAlpha * 0.30f),
-                        radius = dotR * 2.1f,
-                        center = Offset(ex, ey),
-                    )
-                    drawCircle(
-                        color = lerp(col, Color.White, 0.55f).copy(alpha = finalAlpha),
-                        radius = dotR,
-                        center = Offset(ex, ey),
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun computeBoxEdgeAlpha(x: Float, y: Float, w: Float, h: Float, softBandPx: Float): Float {
-    val dMin = minOf(minOf(x, w - x), minOf(y, h - y))
-    if (dMin <= 0f) return 0f
-    if (dMin >= softBandPx) return 1f
-    return dMin / softBandPx
 }
 
 // ============================================================================
@@ -901,7 +552,6 @@ private val MonetHaloPadding = 22.dp
  * - Museum whisper-translucent gallery frame matching Desktop `VisualizerMonet` 1:1 in dimensions,
  *   corner radii, border alpha, vertical centering (`y = 0.dp`), and right-to-left slide-in entrance.
  * - Soft radial cover-tinted gallery backlight aura + gentle `±2.0.dp` RenderNode breathing suspension.
- * - Opposite lower-corner `220×28.dp` impressionist audio-reactive water-lily sine ripple ribbon.
  */
 @Composable
 internal fun MonetOutOfFrameGalleryLayer(
@@ -912,7 +562,7 @@ internal fun MonetOutOfFrameGalleryLayer(
     portraitStyle: MonetPortraitStyle,
     mirrorLayout: Boolean,
     midZMod: Modifier,
-    rightOutOfFrameAllowed: Boolean,
+    @Suppress("UNUSED_PARAMETER") rightOutOfFrameAllowed: Boolean,
     viewportWindowWidthDp: Dp = Dp.Unspecified,
     telemetryFlow: StateFlow<PlaybackTelemetry>,
     showPortrait: Boolean = true,
@@ -982,22 +632,6 @@ internal fun MonetOutOfFrameGalleryLayer(
         )
     }
 
-    val density = LocalDensity.current
-    val primaryRippleStroke = remember(density) {
-        with(density) { Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round) }
-    }
-    val secondaryRippleStroke = remember(density) {
-        with(density) { Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round) }
-    }
-    val primaryWavePath = remember { Path() }
-    val secondaryWavePath = remember { Path() }
-
-    val rippleEndClearanceDp by animateDpAsState(
-        targetValue = if (mirrorLayout && !rightOutOfFrameAllowed) 112.dp else 132.dp,
-        animationSpec = tween(durationMillis = 240),
-        label = "monetRippleClearance",
-    )
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val vwWidth = if (viewportWindowWidthDp != Dp.Unspecified && viewportWindowWidthDp > 0.dp) {
             maxOf(maxWidth, viewportWindowWidthDp)
@@ -1013,7 +647,7 @@ internal fun MonetOutOfFrameGalleryLayer(
         val maxPortraitW = (vwWidth * 0.26f).coerceIn(210.dp, 380.dp)
         val safeMaxStagePortraitW = (maxWidth * 0.42f).coerceAtLeast(210.dp)
         val baseRectW = (colW - rightPad - 12.dp).coerceIn(210.dp, minOf(maxPortraitW, safeMaxStagePortraitW))
-        val baseRectH = (baseRectW / 0.74f).coerceAtMost(maxHeight - 36.dp)
+        val baseRectH = (baseRectW / 0.74f).coerceAtMost((maxHeight - 36.dp).coerceAtLeast(210.dp))
         val sqSide = baseRectH.coerceAtMost(vwWidth * 0.34f).coerceAtMost((maxWidth * 0.46f).coerceAtLeast(210.dp))
         val targetFrameW = when (portraitStyle) {
             MonetPortraitStyle.GALLERY_RECT -> baseRectW
@@ -1129,95 +763,6 @@ internal fun MonetOutOfFrameGalleryLayer(
                         )
                     }
                 }
-            }
-        }
-
-        // 2. Opposite Lower-Corner Impressionist Water-Lily Audio Ripple Ribbon (220.dp × 28.dp)
-        // Aligned along the exact same ~116dp visual gallery margin axis as the Monet lyric column.
-        Canvas(
-            modifier = Modifier
-                .align(if (mirrorLayout) Alignment.BottomEnd else Alignment.BottomStart)
-                .padding(
-                    start = if (mirrorLayout) 0.dp else 132.dp,
-                    end = if (mirrorLayout) rippleEndClearanceDp else 0.dp,
-                    bottom = 28.dp,
-                )
-                .size(width = 220.dp, height = 28.dp)
-                .then(midZMod),
-        ) {
-            val w = size.width
-            val h = size.height
-            val cy = h * 0.5f
-            val t = driver.phase.floatValue
-            val bass = driver.smoothBass.floatValue
-            val mid = driver.smoothMid.floatValue
-            val vocal = driver.smoothVocal.floatValue
-
-            // Whisper water-horizon reference hairline
-            drawLine(
-                color = inkColor.copy(alpha = if (palette.isDaylight) 0.14f else 0.08f),
-                start = Offset(8.dp.toPx(), cy),
-                end = Offset(w - 8.dp.toPx(), cy),
-                strokeWidth = 0.75.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-
-            val ampPrimary = (2.8f + bass * 5.8f + vocal * 3.6f).coerceAtMost(11.5f).dp.toPx()
-            val ampSecondary = (1.8f + mid * 4.4f + vocal * 2.6f).coerceAtMost(8.5f).dp.toPx()
-            val steps = 44
-
-            primaryWavePath.reset()
-            secondaryWavePath.reset()
-
-            for (i in 0..steps) {
-                val frac = i.toFloat() / steps
-                val x = frac * w
-                // Smooth sine window tapers amplitude cleanly to 0 at both ribbon ends
-                val window = sin((frac * PI).toDouble()).toFloat()
-
-                val wave1 = sin((frac * PI * 3.4 - t * 2.35).toDouble()).toFloat() * 0.72f +
-                    sin((frac * PI * 6.2 + t * 1.45).toDouble()).toFloat() * 0.28f
-                val wave2 = sin((frac * PI * 2.6 - t * 1.75 + 1.15).toDouble()).toFloat() * 0.68f +
-                    cos((frac * PI * 5.0 - t * 2.05).toDouble()).toFloat() * 0.32f
-
-                val y1 = cy + wave1 * ampPrimary * window
-                val y2 = cy + wave2 * ampSecondary * window
-
-                if (i == 0) {
-                    primaryWavePath.moveTo(x, y1)
-                    secondaryWavePath.moveTo(x, y2)
-                } else {
-                    primaryWavePath.lineTo(x, y1)
-                    secondaryWavePath.lineTo(x, y2)
-                }
-            }
-
-            val rippleAccent = if (palette.isDaylight) palette.inkAccent else palette.accent
-            val rippleSecondary = if (palette.isDaylight) palette.inkSecondary else palette.primary
-            drawPath(
-                path = secondaryWavePath,
-                color = lerp(inkColor, rippleSecondary, 0.45f).copy(alpha = if (palette.isDaylight) 0.28f else 0.20f),
-                style = secondaryRippleStroke,
-            )
-            drawPath(
-                path = primaryWavePath,
-                color = lerp(rippleAccent, inkColor, 0.22f).copy(alpha = if (palette.isDaylight) 0.44f else 0.32f),
-                style = primaryRippleStroke,
-            )
-
-            // Three delicate floating water-glint motes along the ripple
-            for (m in 0 until 3) {
-                val mf = 0.26f + m * 0.24f
-                val mx = mf * w
-                val mWin = sin((mf * PI).toDouble()).toFloat()
-                val mw = sin((mf * PI * 3.4 - t * 2.35).toDouble()).toFloat() * 0.72f +
-                    sin((mf * PI * 6.2 + t * 1.45).toDouble()).toFloat() * 0.28f
-                val my = cy + mw * ampPrimary * mWin
-                drawCircle(
-                    color = inkColor.copy(alpha = (if (palette.isDaylight) 0.38f else 0.26f) * mWin),
-                    radius = 1.4.dp.toPx(),
-                    center = Offset(mx, my),
-                )
             }
         }
     }

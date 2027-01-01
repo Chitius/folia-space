@@ -1,5 +1,139 @@
 package com.example.foliaspatial.p7f3a9c12.model
 
+enum class FoliumSpatialMode(
+    val id: String,
+    val displayName: String,
+    val shortBadge: String,
+) {
+    TRANSPARENT_LAYER(
+        id = "transparent-layer",
+        displayName = "透明立体层",
+        shortBadge = "透明立体",
+    ),
+    OPAQUE_STAGE(
+        id = "opaque-stage",
+        displayName = "全屏独享舞台",
+        shortBadge = "全屏独享",
+    ),
+    DUAL_PLANE(
+        id = "dual-plane",
+        displayName = "双平面景深",
+        shortBadge = "双层景深",
+    ),
+    VOLUMETRIC_3D(
+        id = "volumetric-3d",
+        displayName = "原生 3D 舞台",
+        shortBadge = "3D 舞台",
+    ),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): FoliumSpatialMode? {
+            val clean = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            return entries.firstOrNull { it.id == clean }
+        }
+    }
+}
+
+enum class FoliumModSurfaceOverride(
+    val id: String,
+    val displayName: String,
+    val shortLabel: String,
+) {
+    AUTO(
+        id = "auto",
+        displayName = "自动判定",
+        shortLabel = "自动",
+    ),
+    FORCE_TRANSPARENT(
+        id = "transparent",
+        displayName = "强制透明词效（开启立体与悬浮）",
+        shortLabel = "强制透明",
+    ),
+    FORCE_OPAQUE(
+        id = "opaque",
+        displayName = "强制全屏独享（关闭立体与悬浮）",
+        shortLabel = "强制不透明",
+    ),
+    ;
+
+    fun cycleNext(): FoliumModSurfaceOverride = when (this) {
+        AUTO -> FORCE_TRANSPARENT
+        FORCE_TRANSPARENT -> FORCE_OPAQUE
+        FORCE_OPAQUE -> AUTO
+    }
+
+    companion object {
+        fun fromId(raw: String?): FoliumModSurfaceOverride =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+/**
+ * Backward-compatible optional `foliaSpace` extension block in `mod.json` (and optional `catalog.json` items).
+ * Upstream Desktop Folia ignores unknown top-level keys in `mod.json`, so one `.zip` runs on both platforms.
+ */
+data class FoliumPicoSpatialMeta(
+    val specVersion: Int = 1,
+    val picoOptimized: Boolean = false,
+    val spatialMode: FoliumSpatialMode? = null,
+    val companionSupported: Boolean? = null,
+    val recommendedPerfTier: String? = null,
+    val maxDpr: Float? = null,
+    val safeMarginPct: Int? = null,
+    val sceneAsset: String? = null,
+)
+
+object FoliumSpatialCapabilityResolver {
+    /**
+     * Resolves whether a community visualizer allows the host's Plane 0 fluid backdrop / XR stereo split.
+     * Precedence: User manual override > mod.json `foliaSpace.spatialMode` > runtime `hostLayers.background` > default true.
+     */
+    fun allowsHostBackground(
+        registeredHostBackground: Boolean,
+        meta: FoliumPicoSpatialMeta?,
+        override: FoliumModSurfaceOverride = FoliumModSurfaceOverride.AUTO,
+    ): Boolean = when (override) {
+        FoliumModSurfaceOverride.FORCE_TRANSPARENT -> true
+        FoliumModSurfaceOverride.FORCE_OPAQUE -> false
+        FoliumModSurfaceOverride.AUTO -> when (meta?.spatialMode) {
+            FoliumSpatialMode.TRANSPARENT_LAYER,
+            FoliumSpatialMode.DUAL_PLANE,
+            -> true
+            FoliumSpatialMode.OPAQUE_STAGE,
+            FoliumSpatialMode.VOLUMETRIC_3D,
+            -> false
+            null -> registeredHostBackground
+        }
+    }
+
+    /**
+     * Resolves whether a community visualizer can run in the borderless transparent Companion Lyrics window.
+     * Precedence: User manual override > mod.json `foliaSpace.companionSupported` > `allowsHostBackground`.
+     */
+    fun supportsCompanion(
+        registeredHostBackground: Boolean,
+        meta: FoliumPicoSpatialMeta?,
+        override: FoliumModSurfaceOverride = FoliumModSurfaceOverride.AUTO,
+    ): Boolean = when (override) {
+        FoliumModSurfaceOverride.FORCE_TRANSPARENT -> true
+        FoliumModSurfaceOverride.FORCE_OPAQUE -> false
+        FoliumModSurfaceOverride.AUTO ->
+            meta?.companionSupported ?: allowsHostBackground(registeredHostBackground, meta, FoliumModSurfaceOverride.AUTO)
+    }
+
+    /**
+     * Clamps the active user performance-tier DPR against the mod's optional `foliaSpace.maxDpr` ceiling.
+     */
+    fun effectiveDpr(
+        userTierDpr: Float,
+        meta: FoliumPicoSpatialMeta?,
+    ): Float {
+        val cap = meta?.maxDpr?.coerceIn(0.5f, 2.0f) ?: return userTierDpr
+        return minOf(userTierDpr, cap)
+    }
+}
+
 data class FoliumModManifest(
     val id: String,
     val name: String,
@@ -9,10 +143,10 @@ data class FoliumModManifest(
     val foliumVersion: Int = 1,
     val clientEntry: String,
     val previewPath: String? = null,
-    val hasMainEntry: Boolean = false,
     val enabled: Boolean = true,
     val isBundledSample: Boolean = false,
     val errorMessage: String? = null,
+    val foliaSpace: FoliumPicoSpatialMeta? = null,
 )
 
 enum class FoliumSettingType {
@@ -49,6 +183,7 @@ data class FoliumRegisteredVisualizer(
     val hostBackground: Boolean = true,
     val previewUrl: String? = null,
     val settings: List<FoliumSettingField> = emptyList(),
+    val foliaSpace: FoliumPicoSpatialMeta? = null,
 )
 
 data class FoliumRegisteredBackground(
@@ -125,6 +260,7 @@ data class FoliumMarketModItem(
     val previewUrl: String? = null,
     val keyLabel: String? = null,
     val compatibility: FoliumCompatibilityReport,
+    val foliaSpace: FoliumPicoSpatialMeta? = null,
 )
 
 data class FoliumMarketState(
@@ -136,3 +272,88 @@ data class FoliumMarketState(
     val filter: FoliumMarketFilter = FoliumMarketFilter.COMPATIBLE,
     val searchQuery: String = "",
 )
+
+/**
+ * Render performance profile applied ONLY while a community Folium visual mod
+ * (visualizer or background) is actively mounted on the stage.
+ * Built-in visualizers always retain full native 2.0x DPR.
+ */
+enum class FoliumModPerformanceMode(
+    val id: String,
+    val displayName: String,
+    val shortLabel: String,
+    val dprScale: Float,
+    val renderQuality: String,
+    val maxFps: Int,
+    val shadowBlurScale: Float,
+    val disableWebGlAntialias: Boolean,
+    val simplifyCssFilters: Boolean,
+    val summary: String,
+) {
+    PERFORMANCE(
+        id = "performance",
+        displayName = "流畅 (0.6×)",
+        shortLabel = "流畅",
+        dprScale = 0.60f,
+        renderQuality = "low",
+        maxFps = 36,
+        shadowBlurScale = 0.30f,
+        disableWebGlAntialias = true,
+        simplifyCssFilters = true,
+        summary = "0.6× 分辨率 + 精简 CSS 模糊/阴影 + 36fps，渲染负载约降 91%",
+    ),
+    BALANCED(
+        id = "balanced",
+        displayName = "均衡 (1.0×)",
+        shortLabel = "均衡",
+        dprScale = 1.0f,
+        renderQuality = "balanced",
+        maxFps = 60,
+        shadowBlurScale = 0.60f,
+        disableWebGlAntialias = false,
+        simplifyCssFilters = false,
+        summary = "推荐：1.0× 清晰度 + 60fps 稳帧，像素开销约降 75%",
+    ),
+    CRISP(
+        id = "crisp",
+        displayName = "高清 (1.35×)",
+        shortLabel = "高清",
+        dprScale = 1.35f,
+        renderQuality = "balanced",
+        maxFps = 0,
+        shadowBlurScale = 0.85f,
+        disableWebGlAntialias = false,
+        simplifyCssFilters = false,
+        summary = "1.35× 较高清画质，像素开销约降 54%",
+    ),
+    NATIVE(
+        id = "native",
+        displayName = "原画 (2.0×)",
+        shortLabel = "原画",
+        dprScale = 2.0f,
+        renderQuality = "high",
+        maxFps = 0,
+        shadowBlurScale = 1.0f,
+        disableWebGlAntialias = false,
+        simplifyCssFilters = false,
+        summary = "未启用优化：原生 2.0× 满分辨率与全特效（重型模组易卡顿）",
+    ),
+    ;
+
+    val isOptimized: Boolean
+        get() = this != NATIVE
+
+    fun cycleQuick(): FoliumModPerformanceMode = when (this) {
+        BALANCED -> PERFORMANCE
+        PERFORMANCE -> CRISP
+        CRISP -> NATIVE
+        NATIVE -> BALANCED
+    }
+
+    companion object {
+        val optimizedTiers: List<FoliumModPerformanceMode> = listOf(PERFORMANCE, BALANCED, CRISP)
+
+        fun fromId(raw: String?): FoliumModPerformanceMode =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: BALANCED
+    }
+}

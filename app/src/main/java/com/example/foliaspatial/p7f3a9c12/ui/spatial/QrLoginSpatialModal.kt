@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginUiState
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaSourcePluginRegistry
+import com.example.foliaspatial.p7f3a9c12.sources.MusicSourceDescriptor
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
@@ -80,6 +82,10 @@ private const val QQ_LOGIN_URL =
         "&login_text=%E7%99%BB%E5%BD%95&hide_title_bar=1&hide_border=1&target=self" +
         "&s_url=https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump&pt_3rd_aid=100497308"
 private const val QQ_MUSIC_HOME_URL = "https://y.qq.com/"
+private const val BODIAN_LOGIN_URL = "https://bodian-oia.kuwo.cn/"
+private const val YTM_LOGIN_URL = "https://music.youtube.com/"
+private const val YTM_GOOGLE_SIGNIN_URL =
+    "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
 private val NETEASE_COOKIE_DOMAINS = listOf(
     "https://music.163.com",
@@ -96,11 +102,138 @@ private val QQ_COOKIE_DOMAINS = listOf(
     "https://graph.qq.com",
     "https://qq.com",
 )
+private val BODIAN_COOKIE_DOMAINS = listOf(
+    "https://bodian-oia.kuwo.cn",
+    "https://bd-api.kuwo.cn",
+    "https://kuwo.cn",
+)
+private val YTM_COOKIE_DOMAINS = listOf(
+    "https://.google.com",
+    "https://google.com",
+    "https://.youtube.com",
+    "https://youtube.com",
+    "https://music.youtube.com",
+)
+private val YTM_AUTH_COOKIE_KEYS = listOf(
+    "SAPISID",
+    "__Secure-3PAPISID",
+    "__Secure-1PAPISID",
+    "SID",
+    "HSID",
+    "SSID",
+    "APISID",
+    "LOGIN_INFO",
+    "__Secure-3PSID",
+    "__Secure-1PSID",
+)
 
 private enum class LoginModalTab(val label: String) {
     WEB_AUTO("网页登录（自动提取）"),
     MANUAL_COOKIE("手动粘贴 Cookie"),
     QR_CODE("二维码（辅助）"),
+}
+
+private data class PlatformLoginSpec(
+    val supportsNativeQr: Boolean,
+    val defaultTab: LoginModalTab,
+    val visibleTabs: List<LoginModalTab>,
+    val qrTabLabel: String,
+    val desktopLoginUrl: String,
+    val mobileLoginUrl: String? = null,
+    val cookieDomains: List<String>,
+    val authCookieKeys: List<String>,
+    val initialWebStatus: String,
+    val missingCookieHint: String,
+    val manualHint: String,
+    val manualPlaceholder: String,
+)
+
+private fun descriptorForPlatform(platform: QrLoginPlatform): MusicSourceDescriptor? =
+    FoliaSourcePluginRegistry.CANONICAL_ORDER
+        .asSequence()
+        .map { FoliaSourcePluginRegistry.descriptorFor(it) }
+        .firstOrNull { it.loginPlatform == platform }
+
+private fun canonicalLoginPlatforms(): List<QrLoginPlatform> =
+    FoliaSourcePluginRegistry.CANONICAL_ORDER.mapNotNull {
+        FoliaSourcePluginRegistry.descriptorFor(it).loginPlatform
+    }
+
+private fun QrLoginPlatform.canonicalDisplayName(): String =
+    descriptorForPlatform(this)?.source?.displayName ?: displayName
+
+private fun QrLoginPlatform.loginSpec(): PlatformLoginSpec = when (this) {
+    QrLoginPlatform.NETEASE -> PlatformLoginSpec(
+        supportsNativeQr = true,
+        defaultTab = LoginModalTab.WEB_AUTO,
+        visibleTabs = LoginModalTab.entries,
+        qrTabLabel = LoginModalTab.QR_CODE.label,
+        desktopLoginUrl = NETEASE_DESKTOP_LOGIN_URL,
+        mobileLoginUrl = NETEASE_MOBILE_LOGIN_URL,
+        cookieDomains = NETEASE_COOKIE_DOMAINS,
+        authCookieKeys = listOf("MUSIC_U", "__csrf", "NMTID"),
+        initialWebStatus = "在网页中完成登录后将自动提取 Cookie · 无需扫码",
+        missingCookieHint = "未检测到有效 MUSIC_U，仍在尝试提交当前 Cookie…",
+        manualHint = "粘贴网易云音乐完整 Cookie（必须包含 MUSIC_U=...）",
+        manualPlaceholder = "例如：MUSIC_U=xxxx; __csrf=xxxx;",
+    )
+
+    QrLoginPlatform.KUGOU -> PlatformLoginSpec(
+        supportsNativeQr = false,
+        defaultTab = LoginModalTab.WEB_AUTO,
+        visibleTabs = listOf(LoginModalTab.WEB_AUTO, LoginModalTab.MANUAL_COOKIE),
+        qrTabLabel = LoginModalTab.QR_CODE.label,
+        desktopLoginUrl = KUGOU_DESKTOP_LOGIN_URL,
+        mobileLoginUrl = KUGOU_MOBILE_LOGIN_URL,
+        cookieDomains = KUGOU_COOKIE_DOMAINS,
+        authCookieKeys = listOf("token", "t", "userid", "KugooID", "KuGou", "NickName"),
+        initialWebStatus = "在网页中完成登录后将自动提取 Cookie · 无需扫码",
+        missingCookieHint = "未检测到完整 token / userid，仍在尝试提交当前 Cookie…",
+        manualHint = "粘贴酷狗音乐完整 Cookie（建议包含 token=...、userid=...）",
+        manualPlaceholder = "例如：token=xxxx; userid=123456; KugooID=123456;",
+    )
+
+    QrLoginPlatform.QQ -> PlatformLoginSpec(
+        supportsNativeQr = true,
+        defaultTab = LoginModalTab.WEB_AUTO,
+        visibleTabs = LoginModalTab.entries,
+        qrTabLabel = LoginModalTab.QR_CODE.label,
+        desktopLoginUrl = QQ_LOGIN_URL,
+        cookieDomains = QQ_COOKIE_DOMAINS,
+        authCookieKeys = listOf("qm_keyst", "qqmusic_key", "p_skey", "skey", "uin", "p_uin"),
+        initialWebStatus = "在网页中完成登录后将自动提取 Cookie · 无需扫码",
+        missingCookieHint = "未检测到完整 qm_keyst / uin，仍在尝试提交当前 Cookie…",
+        manualHint = "粘贴 QQ 音乐完整 Cookie（建议包含 uin=...、p_skey=... 或 qm_keyst=...）",
+        manualPlaceholder = "例如：uin=o123456; p_skey=xxxx; qm_keyst=xxxx;",
+    )
+
+    QrLoginPlatform.BODIAN -> PlatformLoginSpec(
+        supportsNativeQr = true,
+        defaultTab = LoginModalTab.QR_CODE,
+        visibleTabs = listOf(LoginModalTab.QR_CODE, LoginModalTab.MANUAL_COOKIE),
+        qrTabLabel = "二维码登录（推荐）",
+        desktopLoginUrl = BODIAN_LOGIN_URL,
+        cookieDomains = BODIAN_COOKIE_DOMAINS,
+        authCookieKeys = listOf("uid", "userid", "token"),
+        initialWebStatus = "波点音乐支持在「二维码登录」直接用波点 App 扫码，或在「手动粘贴 Cookie」输入 uid=...; token=...",
+        missingCookieHint = "未检测到完整 uid / token，建议使用「二维码登录」或手动粘贴凭据…",
+        manualHint = "粘贴波点音乐凭据 Cookie（包含 uid=...; token=...）或抓包 JSON；也可切到「二维码登录」用波点 App 直接扫码",
+        manualPlaceholder = "例如：uid=12345678; token=xxxxxxxx;",
+    )
+
+    QrLoginPlatform.YOUTUBE_MUSIC -> PlatformLoginSpec(
+        supportsNativeQr = false,
+        defaultTab = LoginModalTab.WEB_AUTO,
+        visibleTabs = listOf(LoginModalTab.WEB_AUTO, LoginModalTab.MANUAL_COOKIE),
+        qrTabLabel = LoginModalTab.QR_CODE.label,
+        desktopLoginUrl = YTM_LOGIN_URL,
+        cookieDomains = YTM_COOKIE_DOMAINS,
+        authCookieKeys = YTM_AUTH_COOKIE_KEYS,
+        initialWebStatus = "在网页登录 YouTube Music 自动提取 Cookie；若被 Google 拦截，请切到「手动粘贴 Cookie」",
+        missingCookieHint = "未检测到有效 SAPISID / __Secure-3PAPISID，仍在尝试提交当前 Cookie…",
+        manualHint = "若 Google 拦截内置浏览器登录，请在电脑浏览器打开 music.youtube.com 并复制请求头中含 SAPISID=... 的 Cookie 粘贴于此（PICO OS 6 剪贴板与电脑自动同步）",
+        manualPlaceholder = "例如：SAPISID=xxxx; SID=xxxx; HSID=xxxx; SSID=xxxx; APISID=xxxx; __Secure-3PAPISID=xxxx;",
+    )
 }
 
 private data class ExtractedCookieResult(
@@ -188,6 +321,32 @@ private fun extractPlatformCookies(
                 shouldNavigateQqHome = shouldJumpHome,
             )
         }
+
+        QrLoginPlatform.BODIAN -> {
+            val map = mergeDomainCookies(BODIAN_COOKIE_DOMAINS)
+            val uid = map["uid"].orEmpty().ifBlank { map["userid"].orEmpty() }
+            val token = map["token"].orEmpty()
+            val ready = uid.isNotBlank() && uid != "0" && token.isNotBlank()
+            ExtractedCookieResult(
+                mergedMap = map,
+                headerString = formatCookieHeader(map),
+                isReadyForAutoSubmit = ready,
+                shouldNavigateQqHome = false,
+            )
+        }
+
+        QrLoginPlatform.YOUTUBE_MUSIC -> {
+            val map = mergeDomainCookies(YTM_COOKIE_DOMAINS)
+            val sapisid = map["SAPISID"].orEmpty()
+            val secure3p = map["__Secure-3PAPISID"].orEmpty()
+            val ready = sapisid.isNotBlank() || secure3p.isNotBlank()
+            ExtractedCookieResult(
+                mergedMap = map,
+                headerString = formatCookieHeader(map),
+                isReadyForAutoSubmit = ready,
+                shouldNavigateQqHome = false,
+            )
+        }
     }
 }
 
@@ -205,6 +364,18 @@ internal fun extractPrimaryAuthSignature(
             val uin = mergedMap["uin"].orEmpty().ifBlank { mergedMap["p_uin"].orEmpty() }
             "${mergedMap["qm_keyst"].orEmpty()}|${mergedMap["qqmusic_key"].orEmpty()}|${mergedMap["p_skey"].orEmpty()}|$uin"
         }
+        QrLoginPlatform.BODIAN -> {
+            val uid = mergedMap["uid"].orEmpty().ifBlank { mergedMap["userid"].orEmpty() }
+            val token = mergedMap["token"].orEmpty()
+            if (uid.isBlank() && token.isBlank()) "" else "$uid|$token"
+        }
+        QrLoginPlatform.YOUTUBE_MUSIC -> {
+            val sapisid = mergedMap["SAPISID"].orEmpty()
+            val secure3p = mergedMap["__Secure-3PAPISID"].orEmpty()
+            val loginInfo = mergedMap["LOGIN_INFO"].orEmpty()
+            val primary = sapisid.ifBlank { secure3p }
+            if (primary.isBlank()) "" else "$primary|$secure3p|$loginInfo"
+        }
     }
 }
 
@@ -216,18 +387,9 @@ internal fun shouldAutoSubmitExtractedCookie(
 
 private fun expirePlatformAuthCookies(platform: QrLoginPlatform) {
     val cm = CookieManager.getInstance()
-    val domains = when (platform) {
-        QrLoginPlatform.NETEASE -> NETEASE_COOKIE_DOMAINS
-        QrLoginPlatform.KUGOU -> KUGOU_COOKIE_DOMAINS
-        QrLoginPlatform.QQ -> QQ_COOKIE_DOMAINS
-    }
-    val keys = when (platform) {
-        QrLoginPlatform.NETEASE -> listOf("MUSIC_U", "__csrf", "NMTID")
-        QrLoginPlatform.KUGOU -> listOf("token", "t", "userid", "KugooID", "KuGou", "NickName")
-        QrLoginPlatform.QQ -> listOf("qm_keyst", "qqmusic_key", "p_skey", "skey", "uin", "p_uin")
-    }
-    for (domain in domains) {
-        for (key in keys) {
+    val spec = platform.loginSpec()
+    for (domain in spec.cookieDomains) {
+        for (key in spec.authCookieKeys) {
             runCatching { cm.setCookie(domain, "$key=; Max-Age=0; Path=/") }
         }
     }
@@ -248,11 +410,13 @@ fun QrLoginSpatialModal(
     onRefreshQr: () -> Unit,
     onSubmitManualCookie: (String) -> Unit,
     onDismiss: () -> Unit,
-    availablePlatforms: List<QrLoginPlatform> = QrLoginPlatform.entries,
+    availablePlatforms: List<QrLoginPlatform> = canonicalLoginPlatforms(),
     modifier: Modifier = Modifier,
 ) {
     val chrome = LocalFoliaChromePalette.current
-    var activeTab by remember { mutableStateOf(LoginModalTab.WEB_AUTO) }
+    val loginSpec = remember(qrState.platform) { qrState.platform.loginSpec() }
+    var activeTab by remember(qrState.platform) { mutableStateOf(loginSpec.defaultTab) }
+    val visibleTabs = loginSpec.visibleTabs
     var cookieText by remember(qrState.platform) { mutableStateOf("") }
 
     val modalShape = RoundedCornerShape(26.dp)
@@ -263,7 +427,7 @@ fun QrLoginSpatialModal(
             .height(640.dp)
             .clip(modalShape)
             .background(chrome.modalCardBrush, modalShape)
-            .border(1.25.dp, chrome.modalCardBorder, modalShape)
+            .border(if (chrome.isDark) 0.6.dp else 1.0.dp, chrome.modalCardBorderBrush, modalShape)
             .pointerInput(Unit) {
                 detectTapGestures { /* absorb inner clicks */ }
             }
@@ -292,7 +456,7 @@ fun QrLoginSpatialModal(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(chrome.modalSubtleFill)
-                        .border(1.dp, chrome.modalSectionBorder, CircleShape)
+                        .border(if (chrome.isDark) 0.55.dp else 1.dp, chrome.modalSectionBorder, CircleShape)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -317,15 +481,16 @@ fun QrLoginSpatialModal(
                                 )
                                 .spatialHoverEffect()
                                 .clickable { onSwitchPlatform(platform) }
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = platform.displayName,
+                                text = platform.canonicalDisplayName(),
                                 style = PicoTheme.typography.labelMedium.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 ),
                                 color = if (selected) GlassCyanInk else GlassInkSecondary,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -350,7 +515,7 @@ fun QrLoginSpatialModal(
             }
         }
 
-        // 3 Login Tabs
+        // Login Tabs (QR tab shown for platforms supporting native QR login)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -361,8 +526,9 @@ fun QrLoginSpatialModal(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LoginModalTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val selected = activeTab == tab
+                val tabLabel = if (tab == LoginModalTab.QR_CODE) loginSpec.qrTabLabel else tab.label
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -382,7 +548,7 @@ fun QrLoginSpatialModal(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = tab.label,
+                        text = tabLabel,
                         style = PicoTheme.typography.labelMedium.copy(
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         ),
@@ -453,13 +619,8 @@ private fun WebCookieAutoLoginTab(
 ) {
     val chrome = LocalFoliaChromePalette.current
     val context = LocalContext.current
-    val initialUrl = remember(platform) {
-        when (platform) {
-            QrLoginPlatform.NETEASE -> NETEASE_DESKTOP_LOGIN_URL
-            QrLoginPlatform.KUGOU -> KUGOU_DESKTOP_LOGIN_URL
-            QrLoginPlatform.QQ -> QQ_LOGIN_URL
-        }
-    }
+    val loginSpec = remember(platform) { platform.loginSpec() }
+    val initialUrl = loginSpec.desktopLoginUrl
 
     // Snapshot any pre-existing session cookie on mount so already-logged-in sources NEVER auto-exit!
     var baselineAuthSignature by remember(platform) {
@@ -475,7 +636,7 @@ private fun WebCookieAutoLoginTab(
             if (baselineAuthSignature.isNotEmpty()) {
                 "当前音源已登录 · 可在网页中切换账号，或点击「重置网页登录态」重新登录"
             } else {
-                "在网页中完成登录后将自动提取 Cookie · 无需扫码"
+                loginSpec.initialWebStatus
             },
         )
     }
@@ -500,17 +661,12 @@ private fun WebCookieAutoLoginTab(
 
         if (forceSubmit) {
             if (result.headerString.isBlank()) {
-                webPageStatus = "暂未检测到 ${platform.displayName} Cookie，请先完成网页登录"
+                webPageStatus = "暂未检测到 ${platform.canonicalDisplayName()} Cookie，请先完成网页登录"
                 statusTone = 3
                 return
             }
             if (!result.isReadyForAutoSubmit) {
-                val missingHint = when (platform) {
-                    QrLoginPlatform.NETEASE -> "未检测到有效 MUSIC_U，仍在尝试提交当前 Cookie…"
-                    QrLoginPlatform.KUGOU -> "未检测到完整 token / userid，仍在尝试提交当前 Cookie…"
-                    QrLoginPlatform.QQ -> "未检测到完整 qm_keyst / uin，仍在尝试提交当前 Cookie…"
-                }
-                webPageStatus = missingHint
+                webPageStatus = loginSpec.missingCookieHint
                 statusTone = 1
             } else {
                 webPageStatus = "已检测到登录凭证，正在保存…"
@@ -684,7 +840,7 @@ private fun WebCookieAutoLoginTab(
                 )
                 Text(
                     text = webPageStatus,
-                    style = PicoTheme.typography.bodySmall.copy(
+                    style = PicoTheme.typography.bodySmall.merge(FoliaTabularNumeralStyle).copy(
                         fontWeight = if (statusTone != 0) FontWeight.Medium else FontWeight.Normal,
                     ),
                     color = statusColor,
@@ -698,7 +854,7 @@ private fun WebCookieAutoLoginTab(
                 if (hostLabel.isNotBlank()) {
                     Text(
                         text = hostLabel,
-                        style = PicoTheme.typography.bodyTiny,
+                        style = PicoTheme.typography.bodyTiny.merge(FoliaTabularNumeralStyle),
                         color = GlassInkSecondary.copy(alpha = 0.78f),
                         maxLines = 1,
                     )
@@ -733,12 +889,10 @@ private fun WebCookieAutoLoginTab(
                         qqHomeRedirected = false
                         statusTone = 0
                         webPageStatus = "已重置网页登录态，请登录新账号"
-                        val reloadUrl = when (platform) {
-                            QrLoginPlatform.NETEASE ->
-                                if (useMobileNetEase) NETEASE_MOBILE_LOGIN_URL else NETEASE_DESKTOP_LOGIN_URL
-                            QrLoginPlatform.KUGOU ->
-                                if (useMobileNetEase) KUGOU_MOBILE_LOGIN_URL else KUGOU_DESKTOP_LOGIN_URL
-                            QrLoginPlatform.QQ -> QQ_LOGIN_URL
+                        val reloadUrl = if (useMobileNetEase) {
+                            loginSpec.mobileLoginUrl ?: loginSpec.desktopLoginUrl
+                        } else {
+                            loginSpec.desktopLoginUrl
                         }
                         currentPageUrl = reloadUrl
                         webViewRef?.loadUrl(reloadUrl)
@@ -800,6 +954,26 @@ private fun WebCookieAutoLoginTab(
                             webPageStatus = "正在打开 QQ 音乐首页以同步 Cookie…"
                             statusTone = 1
                         }
+
+                        QrLoginPlatform.BODIAN -> {
+                            currentPageUrl = BODIAN_LOGIN_URL
+                            webViewRef?.loadUrl(BODIAN_LOGIN_URL)
+                            webPageStatus = "波点音乐推荐使用「二维码登录」扫码，或手动粘贴 uid=...; token=..."
+                            statusTone = 1
+                        }
+
+                        QrLoginPlatform.YOUTUBE_MUSIC -> {
+                            val goingSignIn = !currentPageUrl.contains("accounts.google.com", ignoreCase = true)
+                            val targetUrl = if (goingSignIn) YTM_GOOGLE_SIGNIN_URL else YTM_LOGIN_URL
+                            currentPageUrl = targetUrl
+                            webViewRef?.loadUrl(targetUrl)
+                            webPageStatus = if (goingSignIn) {
+                                "正在前往 Google 登录（若被拦截请切到「手动粘贴 Cookie」）"
+                            } else {
+                                "正在打开 music.youtube.com 同步 Cookie…"
+                            }
+                            statusTone = 1
+                        }
                     }
                 },
                 size = ButtonDefaults.Small,
@@ -814,6 +988,13 @@ private fun WebCookieAutoLoginTab(
                         QrLoginPlatform.NETEASE,
                         QrLoginPlatform.KUGOU -> if (useMobileNetEase) "切到桌面版" else "切到移动版"
                         QrLoginPlatform.QQ -> "打开 QQ 音乐首页"
+                        QrLoginPlatform.BODIAN -> "打开波点页面"
+                        QrLoginPlatform.YOUTUBE_MUSIC ->
+                            if (currentPageUrl.contains("accounts.google.com", ignoreCase = true)) {
+                                "返回 YTM 首页"
+                            } else {
+                                "前往 Google 登录"
+                            }
                     },
                 )
             }
@@ -848,11 +1029,7 @@ private fun ManualCookieLoginTab(
 ) {
     val chrome = LocalFoliaChromePalette.current
     val context = LocalContext.current
-    val hint = when (platform) {
-        QrLoginPlatform.NETEASE -> "粘贴网易云音乐完整 Cookie（必须包含 MUSIC_U=...）"
-        QrLoginPlatform.KUGOU -> "粘贴酷狗音乐完整 Cookie（建议包含 token=...、userid=...）"
-        QrLoginPlatform.QQ -> "粘贴 QQ 音乐完整 Cookie（建议包含 uin=...、p_skey=... 或 qm_keyst=...）"
-    }
+    val loginSpec = remember(platform) { platform.loginSpec() }
 
     Column(
         modifier = modifier
@@ -864,12 +1041,12 @@ private fun ManualCookieLoginTab(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "手动粘贴 ${platform.displayName} Cookie",
+                text = "手动粘贴 ${platform.canonicalDisplayName()} Cookie",
                 style = PicoTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = GlassInkPrimary,
             )
             Text(
-                text = hint,
+                text = loginSpec.manualHint,
                 style = PicoTheme.typography.bodySmall,
                 color = GlassInkSecondary,
             )
@@ -880,11 +1057,7 @@ private fun ManualCookieLoginTab(
             onValueChange = onCookieTextChange,
             placeholder = {
                 Text(
-                    text = when (platform) {
-                        QrLoginPlatform.NETEASE -> "例如：MUSIC_U=xxxx; __csrf=xxxx;"
-                        QrLoginPlatform.KUGOU -> "例如：token=xxxx; userid=123456; KugooID=123456;"
-                        QrLoginPlatform.QQ -> "例如：uin=o123456; p_skey=xxxx; qm_keyst=xxxx;"
-                    },
+                    text = loginSpec.manualPlaceholder,
                     color = GlassInkSecondary,
                     style = PicoTheme.typography.bodySmall,
                 )
@@ -905,7 +1078,7 @@ private fun ManualCookieLoginTab(
         if (statusText.isNotBlank()) {
             Text(
                 text = statusText,
-                style = PicoTheme.typography.bodySmall,
+                style = PicoTheme.typography.bodySmall.merge(FoliaTabularNumeralStyle),
                 color = when {
                     statusText.contains("生效") || statusText.contains("成功") -> GlassSuccessInk
                     statusText.contains("失败") -> GlassErrorInk
@@ -1010,7 +1183,7 @@ private fun QrFallbackLoginTab(
             if (decoded != null) {
                 Image(
                     bitmap = decoded,
-                    contentDescription = "${qrState.platform.displayName} 登录二维码",
+                    contentDescription = "${qrState.platform.canonicalDisplayName()} 登录二维码",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1026,7 +1199,11 @@ private fun QrFallbackLoginTab(
                             .background(GlassCyanDot),
                     )
                     Text(
-                        text = "正在生成二维码…",
+                        text = if (qrState.platform.loginSpec().supportsNativeQr) {
+                            "正在生成二维码…"
+                        } else {
+                            "当前平台请使用网页登录或手动粘贴 Cookie"
+                        },
                         style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = GlassInkPrimary,
                         textAlign = TextAlign.Center,
@@ -1048,7 +1225,7 @@ private fun QrFallbackLoginTab(
         ) {
             Text(
                 text = qrState.statusText,
-                style = PicoTheme.typography.labelMedium.copy(
+                style = PicoTheme.typography.labelMedium.merge(FoliaTabularNumeralStyle).copy(
                     fontWeight = if (isHighlightedStatus) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = if (isHighlightedStatus) GlassAmberInk else GlassInkPrimary,

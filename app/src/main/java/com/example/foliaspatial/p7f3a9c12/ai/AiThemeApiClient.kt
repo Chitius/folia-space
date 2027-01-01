@@ -5,8 +5,8 @@ import com.example.foliaspatial.p7f3a9c12.model.AiProviderProtocol
 import com.example.foliaspatial.p7f3a9c12.model.AiThemeSettings
 import com.example.foliaspatial.p7f3a9c12.model.LyricLine
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import java.net.URI
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,11 +23,11 @@ import org.json.JSONObject
  * - Anthropic Claude native (`/v1/messages`)
  */
 class AiThemeApiClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build(),
+    private val client: OkHttpClient = FoliaHttpClients.newClient(
+        connectTimeoutSec = 20L,
+        readTimeoutSec = 90L,
+        writeTimeoutSec = 30L,
+    ),
 ) {
 
     suspend fun generateDualTheme(

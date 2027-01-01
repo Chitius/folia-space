@@ -12,18 +12,18 @@ import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaCookieUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHashUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import com.example.foliaspatial.p7f3a9c12.sources.optCleanString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -85,23 +85,13 @@ object KuGouStandaloneClient {
         CuratedSeed("电音 律动 节拍", "空间电子律动", "酷狗精选 · 沉浸节奏空间"),
     )
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = FoliaHttpClients.newClient(
+        connectTimeoutSec = 8L,
+        readTimeoutSec = 14L,
+        writeTimeoutSec = 12L,
+    )
 
-    fun md5Hex(input: String): String {
-        val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-        val hexDigits = "0123456789abcdef"
-        val out = CharArray(digest.size * 2)
-        for (i in digest.indices) {
-            val b = digest[i].toInt() and 0xFF
-            out[i * 2] = hexDigits[b ushr 4]
-            out[i * 2 + 1] = hexDigits[b and 0x0F]
-        }
-        return String(out)
-    }
+    fun md5Hex(input: String): String = FoliaHashUtils.md5Hex(input)
 
     fun computeSearchSignature(params: Map<String, String>): String {
         val joined = params.toSortedMap().entries.joinToString("") { (k, v) -> "$k=$v" }
@@ -211,29 +201,29 @@ object KuGouStandaloneClient {
             runCatching {
                 val cleaned = rawCookie.replace("\r", " ").replace("\n", "; ").trim()
                 require(cleaned.isNotBlank()) { "Cookie 不能为空" }
-                val cookieMap = parseCookiePairs(cleaned)
+                val cookieMap = FoliaCookieUtils.parseCookieMap(cleaned)
                 require(cookieMap.isNotEmpty()) { "未找到有效的 Cookie 键值对" }
 
-                val formattedCookie = formatCookiePairs(cookieMap)
+                val formattedCookie = FoliaCookieUtils.formatCookieHeader(cookieMap)
                 val nestedKuGooMap = parseNestedAmpersandPairs(
-                    findCaseInsensitive(cookieMap, "KuGoo").orEmpty()
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "KuGoo").orEmpty()
                 )
 
                 val extractedUserId = listOfNotNull(
-                    findCaseInsensitive(cookieMap, "userid"),
-                    findCaseInsensitive(cookieMap, "KugooID"),
-                    findCaseInsensitive(nestedKuGooMap, "KugooID"),
-                    findCaseInsensitive(cookieMap, "uid"),
-                    findCaseInsensitive(cookieMap, "KugooUid"),
-                    findCaseInsensitive(cookieMap, "t1"),
-                    findCaseInsensitive(nestedKuGooMap, "t1"),
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "userid"),
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "KugooID"),
+                    FoliaCookieUtils.extractCookieValue(nestedKuGooMap, "KugooID"),
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "uid"),
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "KugooUid"),
+                    FoliaCookieUtils.extractCookieValue(cookieMap, "t1"),
+                    FoliaCookieUtils.extractCookieValue(nestedKuGooMap, "t1"),
                 ).map { it.trim() }
                     .firstOrNull { it.isNotBlank() && it != "0" }
                     ?: md5Hex(formattedCookie).take(8)
 
-                val rawNick = findCaseInsensitive(cookieMap, "NickName")
-                    ?: findCaseInsensitive(nestedKuGooMap, "NickName")
-                    ?: findCaseInsensitive(cookieMap, "UserName")
+                val rawNick = FoliaCookieUtils.extractCookieValue(cookieMap, "NickName")
+                    ?: FoliaCookieUtils.extractCookieValue(nestedKuGooMap, "NickName")
+                    ?: FoliaCookieUtils.extractCookieValue(cookieMap, "UserName")
                     ?: ""
                 val decodedNick = runCatching { URLDecoder.decode(rawNick, "UTF-8") }
                     .getOrDefault(rawNick)
@@ -243,8 +233,8 @@ object KuGouStandaloneClient {
                     .ifBlank { existingNick }
                     .ifBlank { "酷狗用户 ${extractedUserId.takeLast(4)}" }
 
-                val rawAvatar = findCaseInsensitive(cookieMap, "Pic")
-                    ?: findCaseInsensitive(nestedKuGooMap, "Pic")
+                val rawAvatar = FoliaCookieUtils.extractCookieValue(cookieMap, "Pic")
+                    ?: FoliaCookieUtils.extractCookieValue(nestedKuGooMap, "Pic")
                     ?: ""
                 val decodedAvatar = runCatching { URLDecoder.decode(rawAvatar, "UTF-8") }
                     .getOrDefault(rawAvatar)
@@ -1168,21 +1158,6 @@ object KuGouStandaloneClient {
         return text
     }
 
-    private fun parseCookiePairs(rawCookie: String): LinkedHashMap<String, String> {
-        val map = LinkedHashMap<String, String>()
-        for (segment in rawCookie.split(';')) {
-            val trimmed = segment.trim()
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) continue
-            val key = trimmed.substring(0, eqIdx).trim()
-            val value = trimmed.substring(eqIdx + 1).trim()
-            if (key.isNotEmpty() && value.isNotEmpty()) {
-                map[key] = value
-            }
-        }
-        return map
-    }
-
     private fun parseNestedAmpersandPairs(raw: String): Map<String, String> {
         if (raw.isBlank()) return emptyMap()
         val map = LinkedHashMap<String, String>()
@@ -1198,12 +1173,6 @@ object KuGouStandaloneClient {
         }
         return map
     }
-
-    private fun findCaseInsensitive(map: Map<String, String>, targetKey: String): String? =
-        map.entries.firstOrNull { it.key.equals(targetKey, ignoreCase = true) }?.value
-
-    private fun formatCookiePairs(map: Map<String, String>): String =
-        map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
     private fun normalizeMatchToken(text: String): String =
         text.lowercase()

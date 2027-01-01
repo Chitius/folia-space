@@ -11,7 +11,6 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
@@ -127,7 +126,8 @@ internal fun drawBravaisTileTypography(
     if (badgeText.isNotBlank()) {
         val badgeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = badgeSp * effScaledDensity
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = FoliaCanvasFonts.forWeight(700)
+            fontFeatureSettings = FOLIA_TABULAR_NUMS_FEATURE
             letterSpacing = 0.04f
             color = when {
                 isCurrentTrack || isPinned -> 0xFF09090B.toInt()
@@ -265,40 +265,20 @@ internal fun drawBravaisTileTypography(
 private fun createSubtitleTextPaint(textSizePx: Float, isDaylight: Boolean): TextPaint =
     TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = textSizePx
-        typeface = if (isDaylight) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(Typeface.DEFAULT, 600, false)
-            } else {
-                Typeface.DEFAULT_BOLD
-            }
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(Typeface.DEFAULT, 500, false)
-            } else {
-                Typeface.DEFAULT
-            }
-        }
+        typeface = FoliaCanvasFonts.forWeight(if (isDaylight) 600 else 500)
         color = if (isDaylight) 0xE0181A20.toInt() else 0xFFC8C5BF.toInt()
     }
 
 private fun createTitleTextPaint(textSizePx: Float, isHero: Boolean, isDaylight: Boolean): TextPaint =
     TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = textSizePx
-        typeface = if (isDaylight) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(Typeface.DEFAULT, if (isHero) 800 else 700, false)
-            } else {
-                Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-        } else {
-            if (isHero) {
-                Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                Typeface.create(Typeface.DEFAULT, 600, false)
-            } else {
-                Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            }
-        }
+        typeface = FoliaCanvasFonts.forWeight(
+            when {
+                isDaylight && isHero -> 800
+                isDaylight || isHero -> 700
+                else -> 600
+            },
+        )
         color = if (isDaylight) 0xFF111215.toInt() else 0xFFF7F4EE.toInt()
         letterSpacing = if (isHero) -0.02f else -0.006f
     }
@@ -315,7 +295,7 @@ internal fun buildTileBakeCacheKey(spec: BravaisTileBakeSpec): String =
         append("|d=").append(if (spec.isDaylight) 1 else 0)
         append('|').append(spec.badgeText)
         append('|').append(spec.normalizedCoverUrl.orEmpty())
-        append("|v3")
+        append("|v4")
     }
 
 /**
@@ -349,6 +329,7 @@ internal object BravaisTileTextureCache {
         memoryCache.get(key)?.let { return it }
 
         val appCtx = context.applicationContext
+        FoliaCanvasFonts.init(appCtx)
         val deferred = inFlight.computeIfAbsent(key) {
             bakeScope.async {
                 try {

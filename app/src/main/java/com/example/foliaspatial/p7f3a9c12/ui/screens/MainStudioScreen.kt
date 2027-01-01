@@ -14,9 +14,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,8 +21,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,9 +36,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,75 +53,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.foliaspatial.p7f3a9c12.model.CappellaAvatarSource
-import com.example.foliaspatial.p7f3a9c12.model.ChromeThemeMode
-import com.example.foliaspatial.p7f3a9c12.model.FoliaBackgroundMode
+import com.example.foliaspatial.p7f3a9c12.model.FoliaStageSceneMode
 import com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode
-import com.example.foliaspatial.p7f3a9c12.model.FumeTrackingMode
-import com.example.foliaspatial.p7f3a9c12.model.HanabiColorPreset
-import com.example.foliaspatial.p7f3a9c12.model.LatentDisplayMode
-import com.example.foliaspatial.p7f3a9c12.model.LumiereColorMixPreset
-import com.example.foliaspatial.p7f3a9c12.model.LyricAnimationIntensity
-import com.example.foliaspatial.p7f3a9c12.model.LyricCandidate
-import com.example.foliaspatial.p7f3a9c12.model.LyricFontStyle
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModSurfaceOverride
+import com.example.foliaspatial.p7f3a9c12.model.FoliumSpatialCapabilityResolver
 import com.example.foliaspatial.p7f3a9c12.model.MAX_STAGE_Z_DEPTH_DP
 import com.example.foliaspatial.p7f3a9c12.model.MIN_STAGE_Z_DEPTH_DP
-import com.example.foliaspatial.p7f3a9c12.model.MachiScenePreset
-import com.example.foliaspatial.p7f3a9c12.model.MachiTimePreset
-import com.example.foliaspatial.p7f3a9c12.model.MachiWeatherPreset
-import com.example.foliaspatial.p7f3a9c12.model.MonetAudioVisPreset
-import com.example.foliaspatial.p7f3a9c12.model.MonetPortraitStyle
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
-import com.example.foliaspatial.p7f3a9c12.model.NebbiaAppearPreset
-import com.example.foliaspatial.p7f3a9c12.model.NebbiaFadePreset
-import com.example.foliaspatial.p7f3a9c12.model.NebbiaScenePreset
-import com.example.foliaspatial.p7f3a9c12.model.NomandEffectMode
-import com.example.foliaspatial.p7f3a9c12.model.PlaybackOrderMode
 import com.example.foliaspatial.p7f3a9c12.model.PlayerUiState
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.StudioSurfaceMode
-import com.example.foliaspatial.p7f3a9c12.model.TemperaColorMode
-import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
-import com.example.foliaspatial.p7f3a9c12.model.TiltColorPreset
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
-import com.example.foliaspatial.p7f3a9c12.model.TuneCharacterPreset
-import com.example.foliaspatial.p7f3a9c12.model.TuneScenePreset
+import com.example.foliaspatial.p7f3a9c12.model.VisualizerStageSurface
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
 import com.example.foliaspatial.p7f3a9c12.player.SpatialPlayerRepository
+import com.example.foliaspatial.p7f3a9c12.ui.components.DirectionalChevronGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.EyeHideGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.FloatingLyricsGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.HeartGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.PlayPauseGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.PlaybackOrderGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.SearchMagnifierGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.SkipGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SpatialStereoDepthGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.StyleListMenuGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.ThemeSunMoonGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.TimelineSeekGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.VolumeSpeakerGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.AudioEffectsProcessorPopover
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.EffectsPanelSurface
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.FoliaNowPlayingCapsule
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.FoliaTabularNumeralStyle
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.FoliaUnifiedEffectsPanel
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassAmberBorder
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassAmberFill
@@ -143,48 +103,41 @@ import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassCyanBorder
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassCyanDot
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassCyanFill
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassCyanInk
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassDivider
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassInkPrimary
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassInkSecondary
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassInputBg
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassNavChipBorder
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassNavChipFill
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassPlayButtonBorder
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassPlayButtonFill
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassPlayButtonIcon
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.GlassNavInk
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.HanabiNightSkyBackdrop
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.LocalFoliaChromePalette
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.HomeSettingsSpatialModal
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.LumiereDarkFieldOverlay
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.NativeCoverFluidBackdrop
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.PanelGroupCard
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.PanelInsetDivider
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.PanelSectionEyebrow
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.PanelSegmentedControl
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.PanelTonalPill
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.ProvideFoliaChromeTheme
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.QrLoginSpatialModal
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.SonnetFilmVignetteOverlay
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialBravaisExploreView
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialCoverImage
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialDwellTooltipAnchor
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialDwellTooltipPill
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialHoverVolumePopover
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialHoverBackingBox
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialHoverBackingRow
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialMidgroundFocalLayer
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialPlayPauseCircleButton
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.StageSceneForegroundRim
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.StageSceneGeometry
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.StageSceneUnderlayDecor
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.StillQuietVignetteBackdrop
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.StylePreviewThumbnail
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.StyleQuickControlsInlineBar
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.StyleQuickMenuPopoverOverlay
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.backgroundPreviewAssetKey
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.foliaSliderColors
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.XrZLayers
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.formatMediaDurationMs
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.lerpBravaisChromeZ
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.liquidGlassBubble
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.liquidGlassInputColors
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.liquidGlassNavBubble
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.readClipboardPlainText
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.rememberCoverFluidPalette
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.rememberSpatialDwellAnchor
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.rememberStageScenePulseState
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.requestHomeSettingsTab
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.visualizerPreviewAssetKey
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.xrConsumePanelBackgroundTap
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.xrModalBoundsOutsideShield
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.xrOutsideDismissTap
 import com.example.foliaspatial.p7f3a9c12.ui.web.FoliaWebCanvas
 import com.pico.spatial.ui.design.Button
@@ -192,19 +145,17 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.ListItem
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.SearchField
-import com.pico.spatial.ui.design.Slider
-import com.pico.spatial.ui.design.Switch
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
-import com.pico.spatial.ui.foundation.hover.SpatialHoverEffectGroup
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
-import com.pico.spatial.ui.foundation.hover.spatialHoverEffectGroup
 import com.pico.spatial.ui.foundation.hover.tween as hoverTween
 import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
-import kotlin.math.roundToInt
+import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 const val COMPANION_WINDOW_ID = "CompanionLyrics"
 private const val STAGE_FRUSTUM_DISTANCE_DP = 1080f
@@ -277,12 +228,35 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var panelOpen by remember { mutableStateOf(false) }
     var panelTab by remember { mutableIntStateOf(0) } // 0: 词效, 1: 队列与曲库, 2: 桥接
+    var audioFxPopoverOpen by remember { mutableStateOf(false) }
     var timelinePopoverOpen by remember { mutableStateOf(false) }
     var stageQuickMenuKey by remember { mutableStateOf<String?>(null) }
+    var settingsModalOpen by remember { mutableStateOf(false) }
+    var settingsModalBoundsInRoot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var qrModalBoundsInRoot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    LaunchedEffect(settingsModalOpen) {
+        if (!settingsModalOpen) settingsModalBoundsInRoot = null
+    }
+    LaunchedEffect(state.qrLoginState.visible) {
+        if (!state.qrLoginState.visible) qrModalBoundsInRoot = null
+    }
     var handingOffToCompanion by remember { mutableStateOf(false) }
     var stageReturnNonce by remember { mutableIntStateOf(0) }
     var prevSurfaceMode by remember { mutableStateOf(state.surfaceMode) }
     val homePanState = remember { mutableStateOf(Offset.Zero) }
+    val availableLoginPlatforms = remember(state.communityModsEnabled, state.sourceEntries) {
+        buildList {
+            add(QrLoginPlatform.QQ)
+            add(QrLoginPlatform.KUGOU)
+            add(QrLoginPlatform.BODIAN)
+            add(QrLoginPlatform.YOUTUBE_MUSIC)
+            if (state.communityModsEnabled &&
+                state.sourceEntries.any { it.source == MusicSourceType.NETEASE_CLOUD && it.installed }
+            ) {
+                add(QrLoginPlatform.NETEASE)
+            }
+        }
+    }
 
     remember(state.surfaceMode) {
         if (prevSurfaceMode == StudioSurfaceMode.ORIGINAL_PLAYER_STAGE &&
@@ -298,33 +272,41 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     // Track Main Studio mount lifecycle for single-WebGL companion handoff
     DisposableEffect(Unit) {
         LaunchModeBus.setMainStudioMounted(true)
+        SpatialPlayerRepository.flushPendingStageTransitionNotice()
         onDispose {
             LaunchModeBus.setMainStudioMounted(false)
         }
     }
 
     val enterCompanion: () -> Unit = {
-        scope.launch {
-            panelOpen = false
-            timelinePopoverOpen = false
-            stageQuickMenuKey = null
-            LaunchModeBus.setChromeForceHidden(null)
+        if (!handingOffToCompanion) {
             handingOffToCompanion = true
-            delay(100L)
-            if (!LaunchModeBus.isCompanionMounted.value) {
-                navigator.openWindowContainer(COMPANION_WINDOW_ID, tag = "companion")
-                repeat(24) {
-                    if (LaunchModeBus.isCompanionMounted.value) return@repeat
-                    delay(50L)
+            scope.launch {
+                panelOpen = false
+                audioFxPopoverOpen = false
+                timelinePopoverOpen = false
+                stageQuickMenuKey = null
+                settingsModalOpen = false
+                SpatialPlayerRepository.syncVisualizerForStageTransition(
+                    targetSurface = VisualizerStageSurface.COMPANION,
+                    deferNoticeUntilMounted = true,
+                )
+                LaunchModeBus.setChromeForceHidden(null)
+                delay(100L)
+                if (!LaunchModeBus.isCompanionMounted.value) {
+                    navigator.openWindowContainer(COMPANION_WINDOW_ID, tag = "companion")
+                    withTimeoutOrNull(1400L) {
+                        LaunchModeBus.isCompanionMounted.first { it }
+                    }
+                    delay(120L)
                 }
-                delay(120L)
-            }
-            if (LaunchModeBus.isCompanionMounted.value) {
-                Log.i("FoliaNav", "Companion mounted -> closing FoliaMainStudio container")
-                navigator.closeWindowContainer()
-            } else {
-                Log.w("FoliaNav", "Companion did not report mounted in time; keeping FoliaMainStudio open")
-                handingOffToCompanion = false
+                if (LaunchModeBus.isCompanionMounted.value) {
+                    Log.i("FoliaNav", "Companion mounted -> closing FoliaMainStudio container")
+                    navigator.closeWindowContainer()
+                } else {
+                    Log.w("FoliaNav", "Companion did not report mounted in time; keeping FoliaMainStudio open")
+                    handingOffToCompanion = false
+                }
             }
         }
     }
@@ -334,65 +316,116 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             "companion" -> enterCompanion()
             "panel_open" -> {
                 timelinePopoverOpen = false
+                settingsModalOpen = false
                 panelOpen = true
             }
-            "panel_close" -> panelOpen = false
+            "panel_close" -> {
+                panelOpen = false
+                audioFxPopoverOpen = false
+            }
+            "audio_fx_open" -> {
+                timelinePopoverOpen = false
+                settingsModalOpen = false
+                panelOpen = true
+                panelTab = 0
+                audioFxPopoverOpen = true
+            }
+            "audio_fx_close" -> audioFxPopoverOpen = false
+            "audio_fx_toggle" -> {
+                if (!audioFxPopoverOpen) {
+                    timelinePopoverOpen = false
+                    settingsModalOpen = false
+                    panelOpen = true
+                    panelTab = 0
+                    audioFxPopoverOpen = true
+                } else {
+                    audioFxPopoverOpen = false
+                }
+            }
             "panel_themes", "tab_studio" -> {
                 timelinePopoverOpen = false
+                settingsModalOpen = false
                 panelOpen = true
                 panelTab = 0
             }
             "panel_library", "tab_library" -> {
                 timelinePopoverOpen = false
+                settingsModalOpen = false
                 panelOpen = true
                 panelTab = 1
             }
             "panel_bridge", "tab_bridge" -> {
                 timelinePopoverOpen = false
+                settingsModalOpen = false
                 panelOpen = true
                 panelTab = 2
             }
             "tab_stage" -> panelOpen = false
             "timeline_open" -> {
                 panelOpen = false
+                settingsModalOpen = false
                 timelinePopoverOpen = true
             }
             "timeline_close" -> timelinePopoverOpen = false
             "timeline_toggle" -> {
                 val next = !timelinePopoverOpen
-                if (next) panelOpen = false
+                if (next) {
+                    panelOpen = false
+                    settingsModalOpen = false
+                }
                 timelinePopoverOpen = next
             }
-            "settings_open", "settings_toggle", "qr_qq", "qr_kugou", "qr_netease" -> {
+            "settings_open" -> {
                 panelOpen = false
+                audioFxPopoverOpen = false
                 timelinePopoverOpen = false
                 stageQuickMenuKey = null
+                settingsModalOpen = true
             }
-            "settings_tab_0", "settings_tab_1", "settings_tab_2", "settings_tab_3", "settings_tab_4", "settings_tab_ai", "settings_about" -> {
+            "settings_close" -> {
+                settingsModalOpen = false
+            }
+            "settings_toggle" -> {
+                val next = !settingsModalOpen
+                if (next) {
+                    panelOpen = false
+                    audioFxPopoverOpen = false
+                    timelinePopoverOpen = false
+                    stageQuickMenuKey = null
+                }
+                settingsModalOpen = next
+            }
+            "settings_tab_0", "settings_tab_1", "settings_tab_2", "settings_tab_3", "settings_tab_4",
+            "settings_tab_5", "settings_tab_ai", "settings_tab_market", "settings_tab_visuals", "settings_about" -> {
                 val targetTab = when (mode) {
                     "settings_tab_0" -> 0
-                    "settings_tab_1" -> 1
+                    "settings_tab_1", "settings_tab_visuals" -> 1
                     "settings_tab_2", "settings_tab_ai" -> 2
                     "settings_tab_3" -> 3
+                    "settings_tab_5", "settings_tab_market" -> 5
                     else -> 4
                 }
                 requestHomeSettingsTab(targetTab)
-                if (mode == "settings_about" || mode == "settings_tab_ai") {
-                    panelOpen = false
-                    timelinePopoverOpen = false
-                    stageQuickMenuKey = null
-                    SpatialPlayerRepository.closeExpandedTile()
-                    SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
-                    scope.launch {
-                        delay(60L)
-                        LaunchModeBus.dispatch("settings_open")
-                    }
-                }
+                panelOpen = false
+                audioFxPopoverOpen = false
+                timelinePopoverOpen = false
+                stageQuickMenuKey = null
+                settingsModalOpen = true
+            }
+            "qr_qq", "qr_kugou", "qr_netease" -> {
+                panelOpen = false
+                audioFxPopoverOpen = false
+                timelinePopoverOpen = false
+                stageQuickMenuKey = null
+                settingsModalOpen = false
             }
         }
     }
 
     LaunchedEffect(Unit) {
+        LaunchModeBus.consumePendingPostMountCommands().forEach { cmd ->
+            handleNavCommand(cmd)
+        }
         LaunchModeBus.consumeInitialMode()?.let { initial ->
             delay(250L)
             handleNavCommand(initial)
@@ -409,9 +442,18 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     val isExploreWall = state.surfaceMode == StudioSurfaceMode.SPATIAL_EXPLORE_WALL
     val hasActiveModViz = state.visualModsEnabled && !state.activeModVisualizerId.isNullOrBlank()
     val hasActiveModBg = state.visualModsEnabled && !state.activeModBackgroundId.isNullOrBlank()
-    val activeModVizAllowsHostBg = state.foliumRegistry.visualizers
+    val activeModViz = state.foliumRegistry.visualizers
         .firstOrNull { it.fullId == state.activeModVisualizerId }
-        ?.hostBackground ?: true
+    val activeModVizManifest = activeModViz?.let { viz ->
+        state.installedVisualMods.firstOrNull { it.id == viz.modId }
+    }
+    val activeModVizAllowsHostBg = activeModViz?.let { viz ->
+        FoliumSpatialCapabilityResolver.allowsHostBackground(
+            registeredHostBackground = viz.hostBackground,
+            meta = activeModVizManifest?.foliaSpace ?: viz.foliaSpace,
+            override = state.foliumModSurfaceOverrides[viz.modId] ?: FoliumModSurfaceOverride.AUTO,
+        )
+    } ?: true
     val isSpatialSplitEffective = state.visualConfig.isSpatialSplitEffective(
         hasActiveModViz = hasActiveModViz,
         activeModVizAllowsHostBg = activeModVizAllowsHostBg,
@@ -423,8 +465,14 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(state.surfaceMode) {
         panelOpen = false
+        audioFxPopoverOpen = false
         timelinePopoverOpen = false
         stageQuickMenuKey = null
+    }
+    LaunchedEffect(panelOpen) {
+        if (!panelOpen) {
+            audioFxPopoverOpen = false
+        }
     }
     LaunchedEffect(showChrome, panelOpen, isExploreWall, timelinePopoverOpen, state.visualConfig.visualizerMode) {
         if (!showChrome || panelOpen || isExploreWall) {
@@ -437,6 +485,13 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(state.visualConfig.visualizerMode, state.activeModVisualizerId) {
         stageQuickMenuKey = null
     }
+    LaunchedEffect(state.qrLoginState.visible) {
+        if (state.qrLoginState.visible) {
+            settingsModalOpen = false
+            timelinePopoverOpen = false
+            stageQuickMenuKey = null
+        }
+    }
 
     val stageRevealProgress by animateFloatAsState(
         targetValue = if (isExploreWall) 0f else 1f,
@@ -445,22 +500,39 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     )
     val stageVisible = !isExploreWall || stageRevealProgress > 0.01f
 
-    val animatedStageDepthDp by animateFloatAsState(
-        targetValue = if (!isExploreWall && isSpatialSplitEffective) {
-            state.visualConfig.zDepthDp.coerceIn(MIN_STAGE_Z_DEPTH_DP, MAX_STAGE_Z_DEPTH_DP)
-        } else {
-            0f
-        },
+    val activeStageScene = state.visualConfig.stageSceneMode
+    val midDepthFraction = if (state.visualConfig.visualizerMode == FoliaVisualizerMode.PENDOLO) 0.54f else 0.46f
+    val targetDepthPlan = StageSceneGeometry.computeStageDepthPlan(
+        isExploreWall = isExploreWall,
+        isSpatialSplitEffective = isSpatialSplitEffective,
+        requestedZDepthDp = state.visualConfig.zDepthDp,
+        minZDepthDp = MIN_STAGE_Z_DEPTH_DP,
+        maxZDepthDp = MAX_STAGE_Z_DEPTH_DP,
+        midDepthFraction = midDepthFraction,
+    )
+
+    val animatedPlane0BaseZDp by animateFloatAsState(
+        targetValue = targetDepthPlan.plane0BaseZDp,
         animationSpec = tween(durationMillis = 280),
-        label = "stageDepthDp",
+        label = "plane0BaseZDp",
     )
+    val animatedPlane1SepDp by animateFloatAsState(
+        targetValue = targetDepthPlan.plane1SeparationDp,
+        animationSpec = tween(durationMillis = 280),
+        label = "plane1SepDp",
+    )
+    val animatedPlane2WebZDp by animateFloatAsState(
+        targetValue = targetDepthPlan.plane2WebZDp,
+        animationSpec = tween(durationMillis = 280),
+        label = "plane2WebZDp",
+    )
+    val animatedStageSeparationDp = (animatedPlane2WebZDp - animatedPlane0BaseZDp).coerceAtLeast(0f)
     val latestExploreWall by rememberUpdatedState(isExploreWall)
-    val latestStageDepthDp by rememberUpdatedState(animatedStageDepthDp)
-    val latestMidDepthFraction by rememberUpdatedState(
-        if (state.visualConfig.visualizerMode == FoliaVisualizerMode.PENDOLO) 0.54f else 0.46f,
-    )
+    val latestPlane0BaseZDp by rememberUpdatedState(animatedPlane0BaseZDp)
+    val latestPlane1SepDp by rememberUpdatedState(animatedPlane1SepDp)
+    val latestPlane2WebZDp by rememberUpdatedState(animatedPlane2WebZDp)
     val webStageZMod = remember {
-        Modifier.zOffset { if (latestExploreWall) 0f else latestStageDepthDp.dp.toPx() }
+        Modifier.zOffset { if (latestExploreWall) 0f else latestPlane2WebZDp.dp.toPx() }
     }
 
     // Smooth 0..1 stereo-on progress driven ONLY by whether 立体效果 is active (never by zDepthDp slider value!).
@@ -470,17 +542,54 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         label = "stageChromeStereoProgress",
     )
     val latestStageChromeStereo by rememberUpdatedState(stageChromeStereoProgress)
-    // Almost flush (3.5.dp) with the flat stage when 立体效果 is OFF; fixed 46.dp when ON (independent of zDepthDp).
+    // Almost flush (3.5.dp) with the flat stage when 立体效果 is OFF; strictly ahead of WebView (`>= +46.dp`,
+    // and at least `+16.dp` in front of `plane2WebZDp`) when ON so NO bottom bar or side button is ever occluded!
     val fixedStageChromeZMod = remember {
-        Modifier.zOffset { lerpBravaisChromeZ(3.5f, 46f, latestStageChromeStereo).dp.toPx() }
+        Modifier.zOffset {
+            val stereoChromeZ = StageSceneGeometry.computeSafeChromeStereoZDp(latestPlane2WebZDp)
+            lerpBravaisChromeZ(3.5f, stereoChromeZ, latestStageChromeStereo).dp.toPx()
+        }
     }
-    // Subtle Z depth for the Pure-Music Stage Emblem (pointerInput passthrough).
+    // Right-hand Effects Drawer Z depth: strictly ahead of WebView.
+    val stageDrawerZMod = remember {
+        Modifier.zOffset {
+            val drawerZ = StageSceneGeometry.computeSafeStageDrawerZDp(latestPlane2WebZDp)
+            lerpBravaisChromeZ(6f, drawerZ, latestStageChromeStereo).dp.toPx()
+        }
+    }
+    // Subtle Z depth for the Pure-Music Stage Emblem (pointerInput passthrough, strictly behind chrome).
     val pureMusicEmblemZMod = remember {
-        Modifier.zOffset { lerpBravaisChromeZ(2f, 26f, latestStageChromeStereo).dp.toPx() }
+        Modifier.zOffset { lerpBravaisChromeZ(2f, 22f, latestStageChromeStereo).dp.toPx() }
     }
-    // Elevated Z depth for the floating Lyric Timeline Seek Popover above the Stage chrome.
+    // Elevated Z depth for floating popovers (`AudioEffectsProcessorPopover`, `LyricTimelineSeekPopover`,
+    // `StyleQuickMenuPopoverOverlay`) — cleanly ahead of UI chrome and stage.
     val timelinePopoverZMod = remember {
-        Modifier.zOffset { lerpBravaisChromeZ(10f, 60f, latestStageChromeStereo).dp.toPx() }
+        Modifier.zOffset {
+            val safePopoverZ = StageSceneGeometry.computeSafeStagePopoverZDp(latestPlane2WebZDp)
+            lerpBravaisChromeZ(10f, safePopoverZ, latestStageChromeStereo).dp.toPx()
+        }
+    }
+    // Hoisted in-place Settings & Web/QR Login modal Z planes: strictly ahead of WebView, expanded
+    // 6x6 cards, chrome bars & drawers on both Explore Wall (XrZLayers) and Player Stage.
+    val settingsModalZMod = remember {
+        Modifier.zOffset {
+            val z = if (latestExploreWall) {
+                XrZLayers.WALL_MODAL_SETTINGS
+            } else {
+                StageSceneGeometry.computeSafeStagePopoverZDp(latestPlane2WebZDp)
+            }
+            z.dp.toPx()
+        }
+    }
+    val qrLoginModalZMod = remember {
+        Modifier.zOffset {
+            val z = if (latestExploreWall) {
+                XrZLayers.WALL_MODAL_QR
+            } else {
+                StageSceneGeometry.computeSafeStagePopoverZDp(latestPlane2WebZDp) + 2f
+            }
+            z.dp.toPx()
+        }
     }
 
     // Non-overlapping stage gutters kept strictly invariant across `showChrome` and transient status
@@ -494,7 +603,6 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
     val stageEndPad = if (panelOpen) 426.dp else 54.dp
 
     val stageDaylight = state.visualConfig.resolveStageDaylight()
-    val stageFrameBorderColor = if (stageDaylight) Color(0x280F172A) else Color(0x38FFFFFF)
     val coverFluidPalette = rememberCoverFluidPalette(
         coverUrl = state.currentTrack?.coverUrl,
         fallback = state.visualConfig.palette,
@@ -511,12 +619,31 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .background(Color.Transparent)
+            // Top-down Initial-pass modal shield: when Settings or Web/QR Login modal is open above
+            // Home, Collection (including its -4° Spine & Bottom Bar), or Player Stage, ANY tap outside
+            // the modal's bounds is IMMEDIATELY consumed before reaching underlying buttons/tiles and
+            // closes the modal cleanly instead of clicking through into another page!
+            .xrModalBoundsOutsideShield(
+                panelBoundsInRoot = {
+                    if (state.qrLoginState.visible) qrModalBoundsInRoot else settingsModalBoundsInRoot
+                },
+                enabled = settingsModalOpen || state.qrLoginState.visible,
+                onDismiss = {
+                    if (state.qrLoginState.visible) {
+                        SpatialPlayerRepository.closeQrLogin()
+                    } else {
+                        settingsModalOpen = false
+                    }
+                },
+            )
             .xrOutsideDismissTap(
-                enabled = panelOpen || timelinePopoverOpen || stageQuickMenuKey != null,
+                enabled = panelOpen || audioFxPopoverOpen || timelinePopoverOpen || stageQuickMenuKey != null || settingsModalOpen,
             ) {
                 panelOpen = false
+                audioFxPopoverOpen = false
                 timelinePopoverOpen = false
                 stageQuickMenuKey = null
+                settingsModalOpen = false
             }
             .pointerInput(isExploreWall) {
                 if (!isExploreWall) {
@@ -536,8 +663,18 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         val windowHeightDp = maxHeight.value
         val liveStageWidthDp = (windowWidthDp - stageStartPad.value - stageEndPad.value).coerceAtLeast(320f)
         val liveStageHeightDp = (windowHeightDp - stageTopPad.value - stageBottomPad.value).coerceAtLeast(240f)
-        val frustumScale = ((STAGE_FRUSTUM_DISTANCE_DP - animatedStageDepthDp) / STAGE_FRUSTUM_DISTANCE_DP)
-            .coerceIn(0.94f, 1f)
+        val scenePulseState = rememberStageScenePulseState(
+            sceneMode = activeStageScene,
+            beatReactive = state.visualConfig.sceneBeatReactive,
+            pulseIntensity = state.visualConfig.scenePulseIntensity,
+            isPlaying = state.isPlaying && !state.isAudioBuffering,
+            active = !isExploreWall,
+        )
+        val frustumScale = ((STAGE_FRUSTUM_DISTANCE_DP - animatedPlane2WebZDp) / STAGE_FRUSTUM_DISTANCE_DP)
+            .coerceIn(0.86f, 1f)
+        val plane0ClipShape = remember(activeStageScene) {
+            StageSceneGeometry.buildPlane0ClipShape(activeStageScene)
+        }
 
         // Plane 0 & Plane 1 host inside padded stage bounds (native Compose nodes never suffer AndroidViewHolder double-offset).
         Box(
@@ -551,12 +688,24 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 )
                 .graphicsLayer {
                     alpha = stageRevealProgress
-                    val scale = 0.965f + 0.035f * stageRevealProgress
+                    val scale = (0.965f + 0.035f * stageRevealProgress) * scenePulseState.scale
                     scaleX = scale
                     scaleY = scale
                 },
         ) {
-            // Plane 0 (z = 0.dp): Authoritative stage backdrop matching Desktop ownership across BOTH stereo ON & OFF.
+            if (stageVisible) {
+                StageSceneUnderlayDecor(
+                    sceneMode = activeStageScene,
+                    palette = coverFluidPalette,
+                    isDaylight = stageDaylight,
+                    pulseState = scenePulseState,
+                    borderGlowEnabled = state.visualConfig.sceneBorderGlow,
+                    hostZMod = Modifier.zOffset { latestPlane0BaseZDp.dp.toPx() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Plane 0 (`z = 0.dp`): Authoritative stage backdrop matching Desktop ownership.
             val backdropSlot = when {
                 !stageVisible || hasActiveModBg -> StageBackdropSlot.NONE
                 hasActiveModViz -> if (activeModVizAllowsHostBg) StageBackdropSlot.FLUID else StageBackdropSlot.NONE
@@ -568,30 +717,22 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 else -> StageBackdropSlot.NONE
             }
             if (stageVisible) {
-                // Keep NativeCoverFluidBackdrop mounted & EGL/shader warm across non-fluid mode switches
-                // (TUNE, MACHI, HANABI, STILL) to eliminate EGL14 teardown/recompile stalls and ANRs.
                 val fluidAlpha by animateFloatAsState(
                     targetValue = if (backdropSlot == StageBackdropSlot.FLUID) 1f else 0f,
                     animationSpec = tween(durationMillis = 320),
                     label = "fluidSlotAlpha",
                 )
                 val fluidPaused = backdropSlot != StageBackdropSlot.FLUID && fluidAlpha <= 0.01f
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(26.dp)),
+                        .clip(plane0ClipShape),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = fluidAlpha }
-                            .then(
-                                if (fluidAlpha > 0.01f) {
-                                    Modifier.border(1.dp, stageFrameBorderColor, RoundedCornerShape(26.dp))
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            .graphicsLayer { alpha = fluidAlpha },
                     ) {
                         NativeCoverFluidBackdrop(
                             palette = coverFluidPalette,
@@ -601,6 +742,8 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             nomandEffectMode = state.visualConfig.nomandEffectMode,
                             nomandOriginalColors = state.visualConfig.nomandOriginalColors,
                             soraBlank = state.visualConfig.soraBlank,
+                            readabilityOverlayEnabled = state.visualConfig.backgroundOverlayEnabled,
+                            readabilityOverlayOpacity = state.visualConfig.backgroundOverlayOpacity,
                             vibrancy = state.visualConfig.backgroundVibrancy,
                             isPlaying = state.isPlaying,
                             paused = fluidPaused,
@@ -611,7 +754,8 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                     state.visualConfig.visualizerMode == FoliaVisualizerMode.METAPHOR
                                 ),
                             stereo3dBackdrop = isSpatialSplitEffective,
-                            stereoDepthDp = animatedStageDepthDp,
+                            stereoDepthDp = animatedStageSeparationDp,
+                            baseZDp = animatedPlane0BaseZDp,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -627,7 +771,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(26.dp)),
+                                        .zOffset { latestPlane0BaseZDp.dp.toPx() },
                                 ) {
                                     HanabiNightSkyBackdrop(
                                         accentColor = coverFluidPalette.accent,
@@ -639,7 +783,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .border(1.dp, stageFrameBorderColor, RoundedCornerShape(26.dp)),
+                                        .zOffset { latestPlane0BaseZDp.dp.toPx() },
                                 ) {
                                     StillQuietVignetteBackdrop(
                                         palette = coverFluidPalette,
@@ -651,18 +795,67 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             else -> Box(modifier = Modifier.fillMaxSize())
                         }
                     }
+
+                    if (state.visualConfig.visualizerMode == FoliaVisualizerMode.LUMIERE &&
+                        !hasActiveModViz &&
+                        !hasActiveModBg
+                    ) {
+                        LumiereDarkFieldOverlay(
+                            palette = coverFluidPalette,
+                            isDaylight = stageDaylight,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zOffset { latestPlane0BaseZDp.dp.toPx() },
+                        )
+                    }
+
+                    if (state.visualConfig.visualizerMode == FoliaVisualizerMode.SONNET &&
+                        state.visualConfig.filmPostProcessEnabled &&
+                        !hasActiveModViz
+                    ) {
+                        SonnetFilmVignetteOverlay(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zOffset { latestPlane0BaseZDp.dp.toPx() },
+                        )
+                    }
                 }
+
+                StageSceneForegroundRim(
+                    sceneMode = activeStageScene,
+                    palette = coverFluidPalette,
+                    isDaylight = stageDaylight,
+                    isPlaying = state.isPlaying && !state.isAudioBuffering,
+                    pulseState = scenePulseState,
+                    borderGlowEnabled = state.visualConfig.sceneBorderGlow,
+                    isSelfBackgroundStyle = (!usesNativeFluid && !usesDedicatedPlane0) ||
+                        state.visualConfig.visualizerMode == FoliaVisualizerMode.HANABI,
+                    hostZMod = Modifier.zOffset { (latestPlane0BaseZDp + 0.5f).dp.toPx() },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
-            // Plane 1 (z = +0.46x / +0.54x): Out-of-frame XR stereo midground focal layer
-            if (stageVisible && isSpatialSplitEffective && !hasActiveModViz) {
+            // Plane 1 (`z = plane0BaseZ + plane1Sep`): Out-of-frame XR stereo midground focal layer.
+            // Full-field canvas styles (`浮名/商籁`) clip Plane 1 decor cleanly to shaped canvases
+            // (`心形 / 圆形`) while `绘光` soft radial bokeh stays unclipped (with tightened spread)
+            // and discrete styles (`莫奈/时计/回环/群唱`) remain unclipped for authentic XR breakout!
+            val plane1Visible = stageVisible && isSpatialSplitEffective && !hasActiveModViz
+            val clipPlane1ToShape = activeStageScene.isShapedMask &&
+                state.visualConfig.visualizerMode.clipsToShapedCanvasInStereo &&
+                state.visualConfig.visualizerMode != FoliaVisualizerMode.LUMIERE
+            if (plane1Visible) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if (clipPlane1ToShape) Modifier.clip(plane0ClipShape) else Modifier)
                         .graphicsLayer {
-                            val midZ = if (latestExploreWall) 0f else latestStageDepthDp * latestMidDepthFraction
-                            val midFrustumScale = ((STAGE_FRUSTUM_DISTANCE_DP - midZ) / STAGE_FRUSTUM_DISTANCE_DP)
-                                .coerceIn(0.94f, 1f)
+                            val midFrustumScale = if (latestExploreWall) {
+                                1f
+                            } else {
+                                val midWorldZ = latestPlane0BaseZDp + latestPlane1SepDp
+                                ((STAGE_FRUSTUM_DISTANCE_DP - midWorldZ) / STAGE_FRUSTUM_DISTANCE_DP)
+                                    .coerceIn(0.90f, 1.06f)
+                            }
                             scaleX = midFrustumScale
                             scaleY = midFrustumScale
                         },
@@ -674,12 +867,13 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                         trackTitle = state.currentTrack?.title.orEmpty(),
                         trackArtist = state.currentTrack?.artist.orEmpty(),
                         accentHex = state.currentTrack?.paletteHint?.accentHex ?: state.visualConfig.palette.accentHex,
-                        midZDp = (animatedStageDepthDp * 0.46f).dp,
+                        midZDp = animatedPlane1SepDp.dp,
+                        baseZDp = animatedPlane0BaseZDp.dp,
                         mirrorLayout = state.visualConfig.mirrorLayoutEnabled,
                         rightOutOfFrameAllowed = !panelOpen,
                         viewportWindowWidthDp = windowWidthDp.dp,
                         monetPortraitStyle = state.visualConfig.monetPortraitStyle,
-                        hanabiColorPreset = state.visualConfig.hanabiColorPreset,
+                        stageSceneMode = activeStageScene,
                         fumeShowPrintMarks = state.visualConfig.fumeShowPrintMarks,
                         claddaghShowAxisLine = state.visualConfig.claddaghShowAxisLine,
                         monetShowPortrait = state.visualConfig.monetShowPortrait,
@@ -696,14 +890,49 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
         }
 
         // Plane 2: Root-anchored `(0, 0)` `FoliaWebCanvas` (`AndroidViewHolder mLeft=0, mTop=0`).
-        // Stage framing, border-radius, reveal alpha, and perspective frustum scale are applied inside CSS `#root`
-        // so PICO OS 6 `PXR-HWUI` NEVER double-applies ancestor padding when `zOffset > 0`!
+        // Enforce OS-level native Compose `.clip` + `WebView.clipToOutline` for shaped full-field styles
+        // (`machi`, `metaphor`, `nebbia`, `tempera`, `tune`, `hanabi`, `sonnet`, and flat 2D modes) so
+        // Chromium WebGL2 can NEVER flash rectangular pixels outside the Circle or Heart silhouette!
         val webTransparent = usesNativeFluid || usesDedicatedPlane0 ||
             (state.visualModsEnabled && (!state.activeModVisualizerId.isNullOrBlank() || !state.activeModBackgroundId.isNullOrBlank()))
+        val nativeWebShapeClip = !isExploreWall && StageSceneGeometry.shouldUseNativeWebCanvasShapeClip(
+            modeId = state.visualConfig.visualizerMode.id,
+            stageSceneMode = activeStageScene,
+            isSpatialSplitEffective = isSpatialSplitEffective,
+            hasActiveModVisualizer = hasActiveModViz,
+        )
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val stageStartPx = with(density) { stageStartPad.toPx() }
+        val stageTopPx = with(density) { stageTopPad.toPx() }
+        val stageEndPx = with(density) { stageEndPad.toPx() }
+        val stageBottomPx = with(density) { stageBottomPad.toPx() }
+        val webNativeClipShape = remember(
+            nativeWebShapeClip,
+            activeStageScene,
+            stageStartPx,
+            stageTopPx,
+            stageEndPx,
+            stageBottomPx,
+            frustumScale,
+        ) {
+            if (!nativeWebShapeClip) {
+                null
+            } else {
+                StageSceneGeometry.buildWindowSpaceWebClipShape(
+                    mode = activeStageScene,
+                    stageStartPx = stageStartPx,
+                    stageTopPx = stageTopPx,
+                    stageEndPx = stageEndPx,
+                    stageBottomPx = stageBottomPx,
+                    scale = frustumScale,
+                )
+            }
+        }
         FoliaWebCanvas(
             state = state,
             transparent = webTransparent,
-            spatialSplitDecor = isSpatialSplitEffective && !(state.visualModsEnabled && !state.activeModVisualizerId.isNullOrBlank()),
+            spatialSplitDecor = isSpatialSplitEffective &&
+                !(state.visualModsEnabled && !state.activeModVisualizerId.isNullOrBlank()),
             edgeFeatherMask = false,
             coverPalette = coverFluidPalette,
             hostPaused = isExploreWall || handingOffToCompanion,
@@ -712,7 +941,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             chromeVisible = showChrome,
             stageWidthDp = liveStageWidthDp,
             stageHeightDp = liveStageHeightDp,
-            rightOutOfFrameAllowed = !panelOpen,
+            rightOutOfFrameAllowed = !panelOpen && activeStageScene == FoliaStageSceneMode.NONE,
             windowWidthDp = windowWidthDp,
             windowHeightDp = windowHeightDp,
             stageStartDp = stageStartPad.value,
@@ -721,13 +950,39 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             stageBottomDp = stageBottomPad.value,
             stageRevealAlpha = if (isExploreWall) 0f else stageRevealProgress,
             frustumScale = frustumScale,
+            beatPulseScaleProvider = { scenePulseState.scale },
+            stageSceneMode = activeStageScene,
+            nativeShapeClipEnabled = nativeWebShapeClip,
             onStageTouchDown = {
                 if (panelOpen) panelOpen = false
                 if (timelinePopoverOpen) timelinePopoverOpen = false
                 if (stageQuickMenuKey != null) stageQuickMenuKey = null
+                if (settingsModalOpen) settingsModalOpen = false
             },
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (webNativeClipShape != null) {
+                        Modifier.graphicsLayer {
+                            val ps = scenePulseState.scale
+                            clip = true
+                            shape = if (abs(ps - 1f) < 0.0005f) {
+                                webNativeClipShape
+                            } else {
+                                StageSceneGeometry.buildWindowSpaceWebClipShape(
+                                    mode = activeStageScene,
+                                    stageStartPx = stageStartPx,
+                                    stageTopPx = stageTopPx,
+                                    stageEndPx = stageEndPx,
+                                    stageBottomPx = stageBottomPx,
+                                    scale = frustumScale * ps,
+                                )
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .then(webStageZMod)
                 .alpha(if (isExploreWall && stageRevealProgress <= 0.001f) 0f else 1f),
         )
@@ -791,7 +1046,17 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 onEnterPlayerStage = remember { { SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.ORIGINAL_PLAYER_STAGE) } },
                 onEnterCompanion = enterCompanion,
                 effectsPanelOpen = panelOpen,
-                onToggleEffectsPanel = { panelOpen = !panelOpen },
+                onToggleEffectsPanel = {
+                    val next = !panelOpen
+                    if (next) settingsModalOpen = false
+                    panelOpen = next
+                },
+                settingsModalOpen = settingsModalOpen,
+                onOpenSettings = {
+                    panelOpen = false
+                    audioFxPopoverOpen = false
+                    settingsModalOpen = true
+                },
                 stageReturnNonce = stageReturnNonce,
                 homePanState = homePanState,
                 telemetryFlow = SpatialPlayerRepository.telemetry,
@@ -819,17 +1084,19 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 Text(
                     text = state.statusBanner.orEmpty(),
                     style = PicoTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = GlassAmberInk,
+                    color = GlassInkPrimary,
                 )
-                if (state.isTrialPreview || state.statusBanner?.contains("VIP") == true) {
+                if (state.isTrialPreview || state.playbackNotice?.authRequired == true) {
                     SpatialHoverBackingRow(
                         onClick = {
                             val platform = when (state.currentTrack?.sourceType) {
                                 MusicSourceType.QQ_MUSIC -> QrLoginPlatform.QQ
                                 MusicSourceType.KUGOU_MUSIC -> QrLoginPlatform.KUGOU
-                                else -> QrLoginPlatform.NETEASE
+                                MusicSourceType.BODIAN_MUSIC -> QrLoginPlatform.BODIAN
+                                MusicSourceType.YOUTUBE_MUSIC -> QrLoginPlatform.YOUTUBE_MUSIC
+                                MusicSourceType.NETEASE_CLOUD -> QrLoginPlatform.NETEASE
+                                else -> QrLoginPlatform.QQ
                             }
-                            SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
                             SpatialPlayerRepository.openQrLogin(platform)
                         },
                         active = false,
@@ -878,7 +1145,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        // Bottom row: [← 返回曲库]  [FoliaBottomCapsule]  [立体分层 · 时间轴 · 样式]  [隐藏界面]
+        // Bottom row: [← 返回曲库]  [FoliaNowPlayingCapsule]  [时间轴 · 效果]  [立体效果]  [隐藏界面]
         AnimatedVisibility(
             visible = !isExploreWall && showChrome,
             enter = fadeIn(),
@@ -894,66 +1161,77 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 state.visualConfig.visualizerMode.supportsSpatialLayerSplit
             }
             val splitActive = isSpatialSplitEffective
+            val track = state.currentTrack
+            val accentHex = track?.paletteHint?.accentHex ?: state.visualConfig.palette.accentHex
+            val isLiked = track != null && track.id in state.likedTrackIds
+            val returnToLibrary: () -> Unit = {
+                panelOpen = false
+                timelinePopoverOpen = false
+                stageQuickMenuKey = null
+                SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .liquidGlassNavBubble(shape = CircleShape)
-                        .spatialHoverEffect()
-                        .clickable {
-                            panelOpen = false
-                            timelinePopoverOpen = false
-                            stageQuickMenuKey = null
-                            SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
-                        }
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "← 返回曲库",
-                        style = PicoTheme.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = GlassNavInk,
-                        maxLines = 1,
-                    )
+                SpatialDwellTooltipAnchor(
+                    label = "返回曲库",
+                    showTooltip = !timelinePopoverOpen && !panelOpen && !settingsModalOpen && !state.qrLoginState.visible,
+                    topOffsetDp = (-43).dp,
+                ) { triggerMod ->
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .liquidGlassNavBubble(shape = CircleShape)
+                            .then(triggerMod)
+                            .spatialHoverEffect()
+                            .clickable(onClick = returnToLibrary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DirectionalChevronGlyph(pointLeft = true, tint = GlassNavInk, size = 18.dp)
+                    }
                 }
 
-                FoliaBottomCapsule(
-                    state = state,
-                    showTooltips = !timelinePopoverOpen,
-                    onOpenLibrary = {
-                        panelOpen = false
-                        timelinePopoverOpen = false
-                        stageQuickMenuKey = null
-                        SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
-                    },
-                    onEnterCompanion = enterCompanion,
+                FoliaNowPlayingCapsule(
+                    trackTitle = track?.title ?: "Folia Space",
+                    trackArtist = track?.artist.orEmpty(),
+                    trackCoverUrl = track?.coverUrl,
+                    accentHex = accentHex,
+                    isPlaying = state.isPlaying,
+                    isLiked = isLiked,
+                    isMuted = state.isMuted,
+                    appVolume = state.appVolume,
+                    playbackOrderMode = state.playbackOrderMode,
+                    telemetryFlow = SpatialPlayerRepository.telemetry,
+                    onCoverClick = returnToLibrary,
+                    onTogglePlayPause = { SpatialPlayerRepository.togglePlayPause() },
+                    onPrevTrack = { SpatialPlayerRepository.prevTrack() },
+                    onNextTrack = { SpatialPlayerRepository.nextTrack() },
+                    onToggleLike = { SpatialPlayerRepository.toggleLikeCurrentTrack() },
+                    onToggleMute = { SpatialPlayerRepository.toggleMute() },
+                    onVolumeChange = { SpatialPlayerRepository.setAppVolume(it) },
+                    onCyclePlaybackOrder = { SpatialPlayerRepository.cyclePlaybackOrderMode() },
+                    capsuleModifier = Modifier.width(548.dp),
+                    showLiveLyricRow = false,
+                    compactProgress = false,
+                    showSectionDivider = false,
+                    showPopovers = !timelinePopoverOpen,
+                    onCompanionAction = enterCompanion,
                 )
 
                 // Grouped icon-only "时间轴 · 效果" + standalone "立体效果" + standalone "隐藏界面" with dwell tooltips
-                val timelineHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-                val effectHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-                val stereoHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-                val hideHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-                var rightClusterRootLeftPx by remember { mutableFloatStateOf(0f) }
-                var timelineBtnCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-                var effectBtnCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-                var stereoBtnCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-                var hideBtnCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
+                val timelineAnchor = rememberSpatialDwellAnchor()
+                val effectAnchor = rememberSpatialDwellAnchor()
+                var quickPillRootLeftPx by remember { mutableFloatStateOf(0f) }
 
-                Box(
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        rightClusterRootLeftPx = coords.positionInRoot().x
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            quickPillRootLeftPx = coords.positionInRoot().x
+                        },
                     ) {
                         Row(
                             modifier = Modifier
@@ -974,12 +1252,10 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 },
                                 active = timelinePopoverOpen,
                                 activeFill = GlassCyanFill,
-                                hoverGroup = timelineHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
+                                hoverGroup = timelineAnchor.triggerBehavior(),
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .onGloballyPositioned { coords ->
-                                        timelineBtnCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                                    },
+                                    .then(timelineAnchor.trackPositionModifier()),
                             ) {
                                 TimelineSeekGlyph(
                                     tint = if (timelinePopoverOpen) GlassCyanInk else GlassInkPrimary,
@@ -998,12 +1274,10 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 },
                                 active = panelOpen,
                                 activeFill = GlassCyanFill,
-                                hoverGroup = effectHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
+                                hoverGroup = effectAnchor.triggerBehavior(),
                                 modifier = Modifier
                                     .size(34.dp)
-                                    .onGloballyPositioned { coords ->
-                                        effectBtnCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                                    },
+                                    .then(effectAnchor.trackPositionModifier()),
                             ) {
                                 StyleListMenuGlyph(
                                     tint = if (panelOpen) GlassCyanInk else GlassInkPrimary,
@@ -1026,7 +1300,32 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             )
                         }
 
-                        // Standalone icon-only 立体效果 bubble immediately left of the hide-UI eye bubble
+                        if (!timelinePopoverOpen) {
+                            if (timelineAnchor.isMeasured) {
+                                SpatialDwellTooltipPill(
+                                    label = "时间轴",
+                                    group = timelineAnchor.group,
+                                    anchorCenterXPx = timelineAnchor.relativeCenterXPx(quickPillRootLeftPx),
+                                    topOffsetDp = (-43).dp,
+                                )
+                            }
+                            if (effectAnchor.isMeasured) {
+                                SpatialDwellTooltipPill(
+                                    label = "效果",
+                                    group = effectAnchor.group,
+                                    anchorCenterXPx = effectAnchor.relativeCenterXPx(quickPillRootLeftPx),
+                                    topOffsetDp = (-43).dp,
+                                )
+                            }
+                        }
+                    }
+
+                    // Standalone icon-only 立体效果 bubble immediately left of the hide-UI eye bubble
+                    SpatialDwellTooltipAnchor(
+                        label = if (splitSupported) "立体效果" else "不支持立体效果",
+                        showTooltip = !timelinePopoverOpen,
+                        topOffsetDp = (-43).dp,
+                    ) { triggerMod ->
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -1039,12 +1338,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                         Modifier
                                     },
                                 )
-                                .spatialHoverEffectGroup(
-                                    stereoHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                                )
-                                .onGloballyPositioned { coords ->
-                                    stereoBtnCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                                }
+                                .then(triggerMod)
                                 .then(
                                     if (splitSupported) {
                                         Modifier
@@ -1070,18 +1364,19 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                                 active = splitSupported && splitActive,
                             )
                         }
+                    }
 
-                        // Independent icon-only hide-UI bubble directly adjacent to the right edge
+                    // Independent icon-only hide-UI bubble directly adjacent to the right edge
+                    SpatialDwellTooltipAnchor(
+                        label = "隐藏界面",
+                        showTooltip = !timelinePopoverOpen,
+                        topOffsetDp = (-43).dp,
+                    ) { triggerMod ->
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .liquidGlassBubble(shape = CircleShape)
-                                .spatialHoverEffectGroup(
-                                    hideHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                                )
-                                .onGloballyPositioned { coords ->
-                                    hideBtnCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                                }
+                                .then(triggerMod)
                                 .spatialHoverEffect()
                                 .clickable {
                                     panelOpen = false
@@ -1093,43 +1388,39 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                             EyeHideGlyph(tint = GlassInkPrimary, size = 20.dp)
                         }
                     }
-
-                    if (!timelinePopoverOpen) {
-                        if (!timelineBtnCenterXPx.isNaN()) {
-                            SpatialDwellTooltipPill(
-                                label = "时间轴",
-                                group = timelineHoverGroup,
-                                anchorCenterXPx = timelineBtnCenterXPx - rightClusterRootLeftPx,
-                                topOffsetDp = (-43).dp,
-                            )
-                        }
-                        if (!effectBtnCenterXPx.isNaN()) {
-                            SpatialDwellTooltipPill(
-                                label = "效果",
-                                group = effectHoverGroup,
-                                anchorCenterXPx = effectBtnCenterXPx - rightClusterRootLeftPx,
-                                topOffsetDp = (-43).dp,
-                            )
-                        }
-                        if (!stereoBtnCenterXPx.isNaN()) {
-                            SpatialDwellTooltipPill(
-                                label = if (splitSupported) "立体效果" else "不支持立体效果",
-                                group = stereoHoverGroup,
-                                anchorCenterXPx = stereoBtnCenterXPx - rightClusterRootLeftPx,
-                                topOffsetDp = (-43).dp,
-                            )
-                        }
-                        if (!hideBtnCenterXPx.isNaN()) {
-                            SpatialDwellTooltipPill(
-                                label = "隐藏界面",
-                                group = hideHoverGroup,
-                                anchorCenterXPx = hideBtnCenterXPx - rightClusterRootLeftPx,
-                                topOffsetDp = (-43).dp,
-                            )
-                        }
-                    }
                 }
             }
+        }
+
+        // Side-by-side Desktop-aligned Floating Audio Effects Processor (opens directly left of Effects Panel!)
+        AnimatedVisibility(
+            visible = audioFxPopoverOpen && panelOpen && (isExploreWall || showChrome),
+            enter = fadeIn(animationSpec = tween(180)) + slideInHorizontally(initialOffsetX = { it / 6 }),
+            exit = fadeOut(animationSpec = tween(140)) + slideOutHorizontally(targetOffsetX = { it / 6 }),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(
+                    top = if (isExploreWall) 72.dp else stageTopPad,
+                    bottom = if (isExploreWall) 78.dp else stageBottomPad,
+                    end = 426.dp,
+                )
+                .then(
+                    if (isExploreWall) {
+                        Modifier.zOffset { XrZLayers.WALL_DRAWER_POPOVER.dp.toPx() }
+                    } else {
+                        timelinePopoverZMod
+                    },
+                ),
+        ) {
+            AudioEffectsProcessorPopover(
+                eqState = state.audioEqState,
+                onToggleEnabled = { SpatialPlayerRepository.setAudioEqEnabled(it) },
+                onSelectPreset = { SpatialPlayerRepository.selectAudioEqPreset(it) },
+                onBandGainChange = { idx, db -> SpatialPlayerRepository.setAudioEqBandGain(idx, db) },
+                onEffectParamChange = { param, v -> SpatialPlayerRepository.setAudioEffectParam(param, v) },
+                onResetSlot = { SpatialPlayerRepository.resetActiveAudioEqSlot() },
+                onClose = { audioFxPopoverOpen = false },
+            )
         }
 
         // Right-docked Unified Light Liquid Glass Effects Panel (works across BOTH Explore Wall and Lyric Stage!)
@@ -1146,9 +1437,9 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 )
                 .then(
                     if (isExploreWall) {
-                        Modifier.zOffset { 22.dp.toPx() }
+                        Modifier.zOffset { XrZLayers.WALL_DRAWER.dp.toPx() }
                     } else {
-                        fixedStageChromeZMod
+                        stageDrawerZMod
                     },
                 ),
         ) {
@@ -1156,7 +1447,12 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                 FoliaUnifiedEffectsPanel(
                     state = state,
                     surface = EffectsPanelSurface.EXPLORE_WALL,
-                    onClose = { panelOpen = false },
+                    isAudioFxProcessorOpen = audioFxPopoverOpen,
+                    onOpenAudioFxProcessor = { audioFxPopoverOpen = !audioFxPopoverOpen },
+                    onClose = {
+                        panelOpen = false
+                        audioFxPopoverOpen = false
+                    },
                 )
             } else {
                 FoliaUnifiedEffectsPanel(
@@ -1164,11 +1460,68 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     surface = EffectsPanelSurface.STAGE,
                     activeTab = panelTab,
                     onTabChange = { panelTab = it },
-                    onClose = { panelOpen = false },
+                    isAudioFxProcessorOpen = audioFxPopoverOpen,
+                    onOpenAudioFxProcessor = { audioFxPopoverOpen = !audioFxPopoverOpen },
+                    onClose = {
+                        panelOpen = false
+                        audioFxPopoverOpen = false
+                    },
                     libraryPaneContent = { DrawerLibraryPane(state) },
                     bridgePaneContent = { DrawerBridgePane(state) },
                 )
             }
+        }
+
+        // Hoisted in-place Home Settings modal (works above Home, Collection, and Player Stage;
+        // outside clicks are intercepted top-down on PointerEventPass.Initial with zero dim-scrim flicker!).
+        AnimatedVisibility(
+            visible = settingsModalOpen,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .then(settingsModalZMod)
+                .onGloballyPositioned { coords ->
+                    settingsModalBoundsInRoot = coords.boundsInRoot()
+                },
+        ) {
+            HomeSettingsSpatialModal(
+                state = state,
+                onOpenQrLogin = { platform ->
+                    settingsModalOpen = false
+                    SpatialPlayerRepository.openQrLogin(platform)
+                },
+                onResetWallPan = {
+                    homePanState.value = Offset.Zero
+                    LaunchModeBus.dispatch("pan_reset")
+                },
+                onDismiss = { settingsModalOpen = false },
+            )
+        }
+
+        // Hoisted in-place Web / QR Login modal (+2.dp ahead of Settings; outside clicks intercepted top-down!).
+        AnimatedVisibility(
+            visible = state.qrLoginState.visible,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .then(qrLoginModalZMod)
+                .onGloballyPositioned { coords ->
+                    qrModalBoundsInRoot = coords.boundsInRoot()
+                },
+        ) {
+            QrLoginSpatialModal(
+                qrState = state.qrLoginState,
+                onSwitchPlatform = { SpatialPlayerRepository.openQrLogin(it) },
+                onRefreshQr = { SpatialPlayerRepository.openQrLogin(state.qrLoginState.platform) },
+                onSubmitManualCookie = { cookie ->
+                    SpatialPlayerRepository.applyManualPlatformCookie(state.qrLoginState.platform, cookie)
+                },
+                onDismiss = { SpatialPlayerRepository.closeQrLogin() },
+                availablePlatforms = availableLoginPlatforms,
+                modifier = Modifier.xrConsumePanelBackgroundTap(),
+            )
         }
     }
     }
@@ -1229,7 +1582,7 @@ private fun LyricTimelineSeekPopover(
                 }
                 Text(
                     text = "${lines.size} 行 · $offsetBadge",
-                    style = PicoTheme.typography.bodyTiny,
+                    style = PicoTheme.typography.bodyTiny.merge(FoliaTabularNumeralStyle),
                     color = if (offsetMs != 0L) GlassAmberInk else GlassInkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1265,7 +1618,7 @@ private fun LyricTimelineSeekPopover(
                             style = PicoTheme.typography.bodyTiny.copy(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                            ),
+                            ).merge(FoliaTabularNumeralStyle),
                             color = if (highlightZero) GlassAmberInk else GlassInkPrimary,
                             maxLines = 1,
                         )
@@ -1341,7 +1694,7 @@ private fun LyricTimelineSeekPopover(
                             style = PicoTheme.typography.bodyTiny.copy(
                                 fontSize = 10.5.sp,
                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            ),
+                            ).merge(FoliaTabularNumeralStyle),
                             color = if (isActive) GlassAmberInk else GlassInkSecondary,
                             maxLines = 1,
                         )
@@ -1368,273 +1721,6 @@ private fun LyricTimelineSeekPopover(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun FoliaBottomCapsule(
-    state: PlayerUiState,
-    showTooltips: Boolean = true,
-    onOpenLibrary: () -> Unit,
-    onEnterCompanion: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val track = state.currentTrack
-    val accentHex = track?.paletteHint?.accentHex ?: state.visualConfig.palette.accentHex
-    val orderMode = state.playbackOrderMode
-    val isLiked = track != null && track.id in state.likedTrackIds
-    val orderHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-    val volumeHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-    val companionHoverGroup = remember { SpatialHoverEffectGroup.obtain() }
-    var boxRootLeftPx by remember { mutableFloatStateOf(0f) }
-    var orderBtnRootCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-    var volBtnRootCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-    var companionBtnRootCenterXPx by remember { mutableFloatStateOf(Float.NaN) }
-    var speakerHovered by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier.onGloballyPositioned { coords ->
-            boxRootLeftPx = coords.positionInRoot().x
-        },
-    ) {
-        Row(
-            modifier = Modifier
-                .width(548.dp)
-                .liquidGlassBubble(shape = CircleShape)
-                .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Inset rounded album cover thumbnail
-            SpatialCoverImage(
-                url = track?.coverUrl,
-                accentColorHex = accentHex,
-                contentDescription = track?.title,
-                cornerRadius = 12.dp,
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(0.5.dp, GlassCardBorder, RoundedCornerShape(12.dp))
-                    .spatialHoverEffect()
-                    .clickable { onOpenLibrary() },
-            )
-
-            // Track title + isolated thin progress scrubber
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenLibrary() },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = track?.title ?: "Folia Space",
-                        style = PicoTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = GlassInkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = track?.artist.orEmpty(),
-                        style = PicoTheme.typography.bodyTiny,
-                        color = GlassInkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                StageTelemetryProgressBar()
-            }
-
-            // Transport controls: Prev / Play-Pause / Next (hover-only borderless icons + subtle grey Play)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                SpatialHoverBackingBox(
-                    onClick = { SpatialPlayerRepository.prevTrack() },
-                    modifier = Modifier.size(34.dp),
-                ) { SkipGlyph(forward = false, tint = GlassInkPrimary, size = 14.dp) }
-
-                SpatialPlayPauseCircleButton(
-                    onClick = { SpatialPlayerRepository.togglePlayPause() },
-                    size = 38.dp,
-                ) {
-                    PlayPauseGlyph(isPlaying = state.isPlaying, tint = GlassPlayButtonIcon, size = 15.dp)
-                }
-
-                SpatialHoverBackingBox(
-                    onClick = { SpatialPlayerRepository.nextTrack() },
-                    modifier = Modifier.size(34.dp),
-                ) { SkipGlyph(forward = true, tint = GlassInkPrimary, size = 14.dp) }
-            }
-
-            // Favorite heart & quick mute pills (permanent borderless fill only when ON)
-            SpatialHoverBackingBox(
-                onClick = { SpatialPlayerRepository.toggleLikeCurrentTrack() },
-                active = isLiked,
-                activeFill = Color(0x2EE11D48),
-                modifier = Modifier.size(34.dp),
-            ) {
-                HeartGlyph(
-                    filled = isLiked,
-                    tint = if (isLiked) Color(0xFFE11D48) else GlassInkPrimary,
-                    size = 14.dp,
-                )
-            }
-
-            SpatialHoverBackingBox(
-                onClick = { SpatialPlayerRepository.toggleMute() },
-                active = state.isMuted,
-                activeFill = Color(0x28DC2626),
-                hoverGroup = volumeHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                modifier = Modifier
-                    .size(34.dp)
-                    .onGloballyPositioned { coords ->
-                        volBtnRootCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                    }
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                when (ev.type) {
-                                    PointerEventType.Enter -> speakerHovered = true
-                                    PointerEventType.Exit -> speakerHovered = false
-                                }
-                            }
-                        }
-                    },
-            ) {
-                VolumeSpeakerGlyph(
-                    muted = state.isMuted,
-                    level = state.appVolume,
-                    tint = if (state.isMuted) Color(0xFFDC2626) else GlassInkPrimary,
-                    size = 14.dp,
-                )
-            }
-
-            // Playback order mode toggle (experimental compositor-native dwell tooltip).
-            SpatialHoverBackingBox(
-                onClick = { SpatialPlayerRepository.cyclePlaybackOrderMode() },
-                hoverGroup = orderHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                modifier = Modifier
-                    .size(34.dp)
-                    .onGloballyPositioned { coords ->
-                        orderBtnRootCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                    },
-            ) {
-                PlaybackOrderGlyph(
-                    mode = orderMode,
-                    tint = GlassInkPrimary,
-                    size = 14.dp,
-                )
-            }
-
-            // Floating lyrics icon-only quick button with dwell tooltip (keeps GlassNavInk hue)
-            SpatialHoverBackingBox(
-                onClick = onEnterCompanion,
-                hoverGroup = companionHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                modifier = Modifier
-                    .size(34.dp)
-                    .onGloballyPositioned { coords ->
-                        companionBtnRootCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
-                    },
-            ) {
-                FloatingLyricsGlyph(tint = GlassNavInk, size = 15.dp)
-            }
-        }
-
-        if (showTooltips && !orderBtnRootCenterXPx.isNaN()) {
-            SpatialDwellTooltipPill(
-                label = orderMode.displayName,
-                group = orderHoverGroup,
-                anchorCenterXPx = orderBtnRootCenterXPx - boxRootLeftPx,
-            )
-        }
-        if (showTooltips && !companionBtnRootCenterXPx.isNaN()) {
-            SpatialDwellTooltipPill(
-                label = "悬浮歌词",
-                group = companionHoverGroup,
-                anchorCenterXPx = companionBtnRootCenterXPx - boxRootLeftPx,
-            )
-        }
-        if (showTooltips && !volBtnRootCenterXPx.isNaN()) {
-            SpatialHoverVolumePopover(
-                volume = state.appVolume,
-                isMuted = state.isMuted,
-                group = volumeHoverGroup,
-                anchorCenterXPx = volBtnRootCenterXPx - boxRootLeftPx,
-                speakerPointerHovered = speakerHovered,
-                onVolumeChange = { SpatialPlayerRepository.setAppVolume(it) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StageTelemetryProgressBar() {
-    val telemetry by SpatialPlayerRepository.telemetry.collectAsState()
-    val dur = telemetry.durationMs.coerceAtLeast(1000L)
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val liveFraction = (telemetry.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-    val shownFraction = dragFraction ?: liveFraction
-    val shownPosMs = dragFraction?.let { (it * dur).toLong() } ?: telemetry.positionMs
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(formatDuration(shownPosMs), style = PicoTheme.typography.bodyTiny, color = GlassInkSecondary)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(14.dp)
-                .pointerInput(dur) {
-                    detectTapGestures { offset ->
-                        val f = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        SpatialPlayerRepository.seekTo((f * dur).toLong())
-                    }
-                }
-                .pointerInput(dur) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { startOffset ->
-                            dragFraction = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        },
-                        onDragEnd = {
-                            dragFraction?.let { f ->
-                                SpatialPlayerRepository.seekTo((f * dur).toLong())
-                            }
-                            dragFraction = null
-                        },
-                        onDragCancel = {
-                            dragFraction = null
-                        },
-                    )
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(GlassDivider),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fraction = shownFraction)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (dragFraction != null) GlassCyanDot else GlassInkPrimary.copy(alpha = 0.86f),
-                    ),
-            )
-        }
-        Text(formatDuration(dur), style = PicoTheme.typography.bodyTiny, color = GlassInkSecondary)
     }
 }
 
@@ -1725,11 +1811,15 @@ private fun DrawerLibraryPane(state: PlayerUiState) {
 
         if (state.currentSource == MusicSourceType.NETEASE_CLOUD ||
             state.currentSource == MusicSourceType.QQ_MUSIC ||
-            state.currentSource == MusicSourceType.KUGOU_MUSIC
+            state.currentSource == MusicSourceType.KUGOU_MUSIC ||
+            state.currentSource == MusicSourceType.BODIAN_MUSIC ||
+            state.currentSource == MusicSourceType.YOUTUBE_MUSIC
         ) {
             val (acc, platform) = when (state.currentSource) {
                 MusicSourceType.QQ_MUSIC -> state.qqAccount to QrLoginPlatform.QQ
                 MusicSourceType.KUGOU_MUSIC -> state.kugouAccount to QrLoginPlatform.KUGOU
+                MusicSourceType.BODIAN_MUSIC -> state.bodianAccount to QrLoginPlatform.BODIAN
+                MusicSourceType.YOUTUBE_MUSIC -> state.youtubeMusicAccount to QrLoginPlatform.YOUTUBE_MUSIC
                 else -> state.neteaseAccount to QrLoginPlatform.NETEASE
             }
             Row(
@@ -1747,7 +1837,6 @@ private fun DrawerLibraryPane(state: PlayerUiState) {
                 )
                 Button(
                     onClick = {
-                        SpatialPlayerRepository.setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
                         SpatialPlayerRepository.openQrLogin(platform)
                     },
                     size = ButtonDefaults.Small,
@@ -1810,6 +1899,10 @@ private fun DrawerLibraryPane(state: PlayerUiState) {
                     when (state.currentSource) {
                         MusicSourceType.PC_FOLIA_STAGE -> "输入歌名回车搜索，或点击「同步当前队列」拉取电脑端曲目"
                         MusicSourceType.NAVIDROME_SUBSONIC -> "请先在「桥接」配置 Navidrome 服务器"
+                        MusicSourceType.BODIAN_MUSIC -> "输入歌名搜索，或网页登录波点音乐同步歌单"
+                        MusicSourceType.YOUTUBE_MUSIC -> "输入歌名搜索，或登录 YouTube Music 同步个人曲库"
+                        MusicSourceType.FN_MUSIC -> "请先在「自托管与脚本」设置中连接飞牛音乐 fnOS"
+                        MusicSourceType.LX_MUSIC -> "请先在「自托管与脚本」设置中导入 LX 洛雪音源脚本并搜索"
                         MusicSourceType.LOCAL_DEVICE -> "未扫描到头显本地音频文件"
                         else -> "暂无匹配曲目"
                     },
@@ -2025,12 +2118,105 @@ private fun DrawerBridgePane(state: PlayerUiState) {
         Spacer(Modifier.height(4.dp))
         Text("本地音乐与同名逐字歌词目录", style = PicoTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = GlassInkPrimary)
         Text(SpatialPlayerRepository.getLocalMusicDirectoryPath(), style = PicoTheme.typography.bodyTiny, color = GlassAmberInk)
+
+        Spacer(Modifier.height(4.dp))
+        val fn = state.fnMusicConfig
+        val lx = state.lxMusicConfig
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassCardFill)
+                .border(0.8.dp, GlassCardBorder, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "飞牛音乐 & LX 洛雪音源",
+                style = PicoTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = GlassInkPrimary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (fn.connected) GlassCyanDot else GlassInkSecondary.copy(alpha = 0.45f)),
+                    )
+                    Text(
+                        "飞牛音乐 fnOS",
+                        style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = GlassInkPrimary,
+                    )
+                }
+                Text(
+                    text = if (fn.connected) {
+                        fn.nickname.takeIf { it.isNotBlank() }?.let { "已连接 · $it" } ?: "已连接"
+                    } else {
+                        "未连接"
+                    },
+                    style = PicoTheme.typography.bodyTiny,
+                    color = if (fn.connected) GlassCyanInk else GlassInkSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (lx.connected) GlassCyanDot else GlassInkSecondary.copy(alpha = 0.45f)),
+                    )
+                    Text(
+                        "LX 洛雪音源",
+                        style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = GlassInkPrimary,
+                    )
+                }
+                Text(
+                    text = if (lx.connected) {
+                        lx.activeScript?.name?.takeIf { it.isNotBlank() }?.let { "已就绪 · $it" } ?: "已就绪"
+                    } else {
+                        "未导入脚本"
+                    },
+                    style = PicoTheme.typography.bodyTiny,
+                    color = if (lx.connected) GlassCyanInk else GlassInkSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Button(
+                onClick = { LaunchModeBus.dispatch("settings_tab_3") },
+                size = ButtonDefaults.Small,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GlassCyanFill,
+                    contentColor = GlassCyanInk,
+                ),
+            ) { Text("打开「自托管与脚本」设置") }
+        }
     }
 }
 
-fun formatDuration(ms: Long): String {
-    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
-    val min = totalSec / 60
-    val sec = totalSec % 60
-    return "%02d:%02d".format(min, sec)
-}
+fun formatDuration(ms: Long): String = formatMediaDurationMs(ms)

@@ -1,5 +1,7 @@
 package com.example.foliaspatial.p7f3a9c12.ui.spatial
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,6 +47,8 @@ import com.example.foliaspatial.p7f3a9c12.model.ChromeThemeMode
 import com.example.foliaspatial.p7f3a9c12.model.DEFAULT_BRAVAIS_BACKDROP_OPACITY
 import com.example.foliaspatial.p7f3a9c12.model.DEFAULT_BRAVAIS_TILE_SCALE
 import com.example.foliaspatial.p7f3a9c12.model.FoliaBackgroundMode
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModPerformanceMode
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModSurfaceOverride
 import com.example.foliaspatial.p7f3a9c12.model.LatentDisplayMode
 import com.example.foliaspatial.p7f3a9c12.model.MAX_BRAVAIS_TILE_SCALE
 import com.example.foliaspatial.p7f3a9c12.model.MAX_STAGE_Z_DEPTH_DP
@@ -61,8 +65,10 @@ import com.example.foliaspatial.p7f3a9c12.model.SourceRunState
 import com.example.foliaspatial.p7f3a9c12.model.SourceTier
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
 import com.example.foliaspatial.p7f3a9c12.player.SpatialPlayerRepository
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaSourcePluginRegistry
 import com.example.foliaspatial.p7f3a9c12.ui.components.AiSparkleGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.FloatingLyricsGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.GitHubMarkGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.PlaybackOrderGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.QueueListGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsGearGlyph
@@ -74,7 +80,6 @@ import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.Switch
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
-import com.pico.spatial.ui.design.TextFieldDefaults
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.foundation.layout.zOffset
 import kotlin.math.abs
@@ -104,7 +109,7 @@ internal fun HomeSettingsSpatialModal(
     var activeTab by remember {
         val initial = pendingHomeSettingsTab?.also { pendingHomeSettingsTab = null } ?: 0
         mutableIntStateOf(initial)
-    } // 0: 音源与模组, 1: 界面与播放, 2: AI 主题, 3: 桥接与自托管, 4: 关于与致谢, 5: 模组市场
+    } // 0: 音源与模组, 1: 界面与播放, 2: AI 主题, 3: 自托管与脚本, 4: 关于与致谢, 5: 模组市场
     val cardShape = RoundedCornerShape(26.dp)
     val navItems = remember {
         listOf(
@@ -112,7 +117,7 @@ internal fun HomeSettingsSpatialModal(
             5 to "模组市场",
             1 to "界面与播放",
             2 to "AI 主题",
-            3 to "桥接与自托管",
+            3 to "自托管与脚本",
             4 to "关于与致谢",
         )
     }
@@ -121,7 +126,7 @@ internal fun HomeSettingsSpatialModal(
         LaunchModeBus.commands.collect { cmd ->
             when (cmd) {
                 "settings_tab_0" -> activeTab = 0
-                "settings_tab_1" -> activeTab = 1
+                "settings_tab_1", "settings_tab_visuals" -> activeTab = 1
                 "settings_tab_2", "settings_tab_ai" -> activeTab = 2
                 "settings_tab_3" -> activeTab = 3
                 "settings_tab_4", "settings_about" -> activeTab = 4
@@ -145,7 +150,7 @@ internal fun HomeSettingsSpatialModal(
             .height(608.dp)
             .clip(cardShape)
             .background(chrome.modalCardBrush, cardShape)
-            .border(0.85.dp, chrome.modalCardBorder, cardShape)
+            .border(if (chrome.isDark) 0.6.dp else 0.85.dp, chrome.modalCardBorderBrush, cardShape)
             .xrConsumePanelBackgroundTap(),
     ) {
         // Left Sidebar Navigation Rail
@@ -170,8 +175,15 @@ internal fun HomeSettingsSpatialModal(
                     painter = painterResource(currentFoliaLogoResId()),
                     contentDescription = "Folia Space",
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (!chrome.isDark) {
+                                Modifier.border(0.5.dp, chrome.modalSectionBorder, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
@@ -197,7 +209,7 @@ internal fun HomeSettingsSpatialModal(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val activeNavBorder = if (chrome.isDark) Color(0x24DCE8F8) else Color(0x287890B0)
+                val activeNavBorder = if (chrome.isDark) Color(0x14FFFFFF) else Color(0x287890B0)
                 navItems.forEach { (tabId, label) ->
                     val sel = activeTab == tabId
                     val navShape = RoundedCornerShape(12.dp)
@@ -241,8 +253,9 @@ internal fun HomeSettingsSpatialModal(
 
             // Quiet version caption at sidebar footer
             Text(
-                text = "V0.1.0 · AGPL-3.0",
-                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp),
+                text = "V0.2.0 · AGPL-3.0",
+                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp)
+                    .merge(FoliaTabularNumeralStyle),
                 color = GlassInkSecondary.copy(alpha = 0.72f),
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
@@ -314,9 +327,16 @@ internal fun HomeSettingsSpatialModal(
                         onOpenQrLogin = onOpenQrLogin,
                         onResetWallPan = onResetWallPan,
                         onOpenMarketTab = { activeTab = 5 },
+                        onOpenBridgeTab = { activeTab = 3 },
                     )
                     5 -> SettingsFoliumMarketTab(state = state)
-                    1 -> SettingsVisualsAndPlaybackTab(state = state)
+                    1 -> SettingsVisualsAndPlaybackTab(
+                        state = state,
+                        onOpenFullAudioFx = {
+                            onDismiss()
+                            LaunchModeBus.dispatch("audio_fx_open")
+                        },
+                    )
                     2 -> SettingsAiThemeTab(state = state)
                     3 -> SettingsBridgeTab(state = state)
                     else -> SettingsAboutAndCreditsTab()
@@ -328,52 +348,12 @@ internal fun HomeSettingsSpatialModal(
 }
 
 @Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = PicoTheme.typography.bodySmall.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = GlassInkPrimary,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp),
-                    color = GlassInkSecondary,
-                )
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
-@Composable
 private fun SettingsSourcesAndModsTab(
     state: PlayerUiState,
     onOpenQrLogin: (QrLoginPlatform) -> Unit,
     onResetWallPan: () -> Unit,
     onOpenMarketTab: () -> Unit = {},
+    onOpenBridgeTab: () -> Unit = {},
 ) {
     val chrome = LocalFoliaChromePalette.current
     val entries = state.sourceEntries
@@ -382,24 +362,39 @@ private fun SettingsSourcesAndModsTab(
             entries.filter { it.tier != SourceTier.EXTERNAL_PLUGIN }
         } else {
             listOf(
-                SourceEntryUiState(MusicSourceType.QQ_MUSIC, SourceTier.BUILTIN_MOD, SourceRunState.ENABLED, keepForMatching = true, subtitle = "内置主力音源 · musicu + QRC 逐字歌词"),
-                SourceEntryUiState(MusicSourceType.KUGOU_MUSIC, SourceTier.BUILTIN_MOD, SourceRunState.ENABLED, keepForMatching = true, subtitle = "内置主力音源 · 签名搜索 + KRC 逐字歌词"),
-                SourceEntryUiState(MusicSourceType.LOCAL_DEVICE, SourceTier.CORE_HOST, SourceRunState.ENABLED, subtitle = "头显本地无损音频与内嵌封面 / 同名歌词"),
-                SourceEntryUiState(MusicSourceType.NAVIDROME_SUBSONIC, SourceTier.CORE_HOST, SourceRunState.DISABLED, subtitle = "OpenSubsonic / Navidrome 私有曲库直连"),
-                SourceEntryUiState(MusicSourceType.PC_FOLIA_STAGE, SourceTier.CORE_HOST, SourceRunState.DISABLED, subtitle = "电脑端 Folia Stage 实时队列与逐字桥接"),
-            )
+                MusicSourceType.QQ_MUSIC,
+                MusicSourceType.KUGOU_MUSIC,
+                MusicSourceType.BODIAN_MUSIC,
+                MusicSourceType.YOUTUBE_MUSIC,
+                MusicSourceType.LOCAL_DEVICE,
+                MusicSourceType.FN_MUSIC,
+                MusicSourceType.LX_MUSIC,
+                MusicSourceType.NAVIDROME_SUBSONIC,
+                MusicSourceType.PC_FOLIA_STAGE,
+            ).map { src ->
+                val d = FoliaSourcePluginRegistry.descriptorFor(src)
+                SourceEntryUiState(
+                    source = src,
+                    tier = d.tier,
+                    runState = d.defaultRunState,
+                    keepForMatching = d.supportsMatchingMode,
+                    subtitle = d.subtitle,
+                )
+            }
         }
     }
     val neteaseEntry = remember(entries, state.communityModsEnabled) {
         entries.firstOrNull { it.source == MusicSourceType.NETEASE_CLOUD }
-            ?: SourceEntryUiState(
-                source = MusicSourceType.NETEASE_CLOUD,
-                tier = SourceTier.EXTERNAL_PLUGIN,
-                runState = SourceRunState.DISABLED,
-                installed = false,
-                pluginId = "folium-netease",
-                subtitle = "社区音源模组 (folium-netease) · EAPI + YRC 逐字",
-            )
+            ?: FoliaSourcePluginRegistry.descriptorFor(MusicSourceType.NETEASE_CLOUD).let { d ->
+                SourceEntryUiState(
+                    source = MusicSourceType.NETEASE_CLOUD,
+                    tier = d.tier,
+                    runState = d.defaultRunState,
+                    installed = false,
+                    pluginId = d.pluginId,
+                    subtitle = d.subtitle,
+                )
+            }
     }
 
     // 1. Built-in sources inside one clean grouped tonal card separated by whisper inset dividers
@@ -417,6 +412,7 @@ private fun SettingsSourcesAndModsTab(
                     isActiveSource = state.currentSource == entry.source,
                     state = state,
                     onOpenQrLogin = onOpenQrLogin,
+                    onOpenBridgeTab = onOpenBridgeTab,
                 )
             }
         }
@@ -433,7 +429,7 @@ private fun SettingsSourcesAndModsTab(
                 useModalTokens = true,
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "匿名跨源逐字歌词补齐",
                 subtitle = "缺失逐字词时通过 AMLLDB (TTML)、LRCLIB 及允许匹配的音源自动补齐",
                 checked = state.anonymousLyricFallbackEnabled,
@@ -446,7 +442,7 @@ private fun SettingsSourcesAndModsTab(
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         PanelSectionEyebrow(text = "社区音源模组 (FOLIUM)")
         PanelGroupCard(useModalTokens = true) {
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "启用社区音源模组",
                 subtitle = "默认中立关闭；开启后可按需挂载或卸载社区音源插件",
                 checked = state.communityModsEnabled,
@@ -563,7 +559,8 @@ private fun SettingsSourcesAndModsTab(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "本地自定义模组清单 (.json) · 已导入 ${state.customPlugins.size} 个",
-                        style = PicoTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        style = PicoTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            .merge(FoliaTabularNumeralStyle),
                         color = GlassInkPrimary,
                     )
                     Text(
@@ -587,12 +584,31 @@ private fun SettingsSourcesAndModsTab(
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         PanelSectionEyebrow(text = "舞台视觉模组 (FOLIUM · 纯前端)")
         PanelGroupCard(useModalTokens = true) {
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "启用舞台视觉模组",
                 subtitle = "支持纯前端词效 / 背景 / 叠加层扩展，不运行桌面 Node 代码",
                 checked = state.visualModsEnabled,
                 onCheckedChange = { SpatialPlayerRepository.setVisualModsEnabled(it) },
             )
+            PanelInsetDivider()
+            GlassSwitchRow(
+                title = "为社区模组优化性能",
+                subtitle = state.foliumModPerformanceMode.summary,
+                checked = state.foliumModPerformanceMode.isOptimized,
+                onCheckedChange = { SpatialPlayerRepository.setOptimizeCommunityModPerformance(it) },
+            )
+            if (state.foliumModPerformanceMode.isOptimized) {
+                val tiers = FoliumModPerformanceMode.optimizedTiers
+                PanelSegmentedControl(
+                    labels = tiers.map { it.displayName },
+                    selectedIndex = tiers.indexOf(state.foliumModPerformanceMode).coerceAtLeast(0),
+                    onSelect = { idx ->
+                        tiers.getOrNull(idx)?.let { SpatialPlayerRepository.setFoliumModPerformanceMode(it) }
+                    },
+                    useModalTokens = true,
+                    height = 28.dp,
+                )
+            }
             PanelInsetDivider()
             PanelTonalPill(
                 label = "逛社区模组市场（folium-compound）→",
@@ -637,6 +653,8 @@ private fun SettingsSourcesAndModsTab(
                         val bgCount = state.foliumRegistry.backgrounds.count { it.modId == mod.id }
                         val layerCount = state.foliumRegistry.stageLayers.count { it.modId == mod.id }
                         val tuningCount = state.foliumRegistry.tunings.count { it.modId == mod.id }
+                        val fsMeta = mod.foliaSpace
+                        val surfaceOverride = state.foliumModSurfaceOverrides[mod.id] ?: FoliumModSurfaceOverride.AUTO
                         val statusText = when {
                             !mod.errorMessage.isNullOrBlank() -> "加载出错：${mod.errorMessage}"
                             !state.visualModsEnabled -> "总开关已关闭"
@@ -647,70 +665,156 @@ private fun SettingsSourcesAndModsTab(
                                     if (bgCount > 0) add("背景 $bgCount")
                                     if (layerCount > 0) add("叠加层 $layerCount")
                                     if (tuningCount > 0) add("调参 $tuningCount")
+                                    fsMeta?.maxDpr?.let { add("DPR ≤ ${"%.2g".format(it)}×") }
                                 }.joinToString(" · ")
-                            else -> "已启用（进入歌词舞台后生效）"
+                            else -> buildList {
+                                add("已启用（进入歌词舞台后生效）")
+                                fsMeta?.maxDpr?.let { add("DPR ≤ ${"%.2g".format(it)}×") }
+                            }.joinToString(" · ")
                         }
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = mod.name,
+                                            style = PicoTheme.typography.bodySmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = GlassInkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Text(
+                                            text = "v${mod.version}",
+                                            style = PicoTheme.typography.bodyTiny.copy(fontSize = 9.5.sp)
+                                                .merge(FoliaTabularNumeralStyle),
+                                            color = GlassInkSecondary,
+                                            maxLines = 1,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(chrome.modalSubtleFill, CircleShape)
+                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        ) {
+                                            Text(
+                                                text = "社区",
+                                                style = PicoTheme.typography.bodyTiny.copy(
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                color = GlassInkSecondary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        if (fsMeta?.picoOptimized == true) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0x2838BDF8), CircleShape)
+                                                    .border(0.55.dp, Color(0x5538BDF8), CircleShape)
+                                                    .padding(horizontal = 5.5.dp, vertical = 1.5.dp),
+                                            ) {
+                                                Text(
+                                                    text = "PICO",
+                                                    style = PicoTheme.typography.bodyTiny.copy(
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    ),
+                                                    color = GlassCyanInk,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        fsMeta?.spatialMode?.let { sMode ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(chrome.modalSubtleFill, CircleShape)
+                                                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                            ) {
+                                                Text(
+                                                    text = sMode.shortBadge,
+                                                    style = PicoTheme.typography.bodyTiny.copy(
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    color = GlassInkSecondary,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = statusText,
+                                        style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp)
+                                            .merge(FoliaTabularNumeralStyle),
+                                        color = if (!mod.errorMessage.isNullOrBlank()) GlassErrorInk else GlassInkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = mod.name,
-                                        style = PicoTheme.typography.bodySmall.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = GlassInkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Switch(
+                                        checked = mod.enabled,
+                                        onCheckedChange = { SpatialPlayerRepository.setVisualModEnabled(mod.id, it) },
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .height(26.dp)
+                                            .clip(CircleShape)
+                                            .background(chrome.modalRoseFill, CircleShape)
+                                            .spatialHoverEffect()
+                                            .clickable { SpatialPlayerRepository.uninstallVisualMod(mod.id) }
+                                            .padding(horizontal = 9.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "卸载",
+                                            style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                                            color = GlassErrorInk,
+                                        )
+                                    }
+                                }
+                            }
+                            if (mod.enabled && bgCount == 0 && layerCount == 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        text = "v${mod.version}",
+                                        text = "图层覆写：",
                                         style = PicoTheme.typography.bodyTiny.copy(fontSize = 9.5.sp),
                                         color = GlassInkSecondary,
                                     )
-                                }
-                                Text(
-                                    text = statusText,
-                                    style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp),
-                                    color = if (!mod.errorMessage.isNullOrBlank()) GlassErrorInk else GlassInkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Switch(
-                                    checked = mod.enabled,
-                                    onCheckedChange = { SpatialPlayerRepository.setVisualModEnabled(mod.id, it) },
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .height(26.dp)
-                                        .clip(CircleShape)
-                                        .background(chrome.modalRoseFill, CircleShape)
-                                        .spatialHoverEffect()
-                                        .clickable { SpatialPlayerRepository.uninstallVisualMod(mod.id) }
-                                        .padding(horizontal = 9.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "卸载",
-                                        style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
-                                        color = GlassErrorInk,
+                                    PanelTonalPill(
+                                        label = surfaceOverride.shortLabel,
+                                        selected = surfaceOverride != FoliumModSurfaceOverride.AUTO,
+                                        onClick = { SpatialPlayerRepository.cycleFoliumModSurfaceOverride(mod.id) },
+                                        useModalTokens = true,
+                                        height = 22.dp,
                                     )
                                 }
                             }
@@ -757,21 +861,13 @@ private fun SourceManagementRowItem(
     isActiveSource: Boolean,
     state: PlayerUiState,
     onOpenQrLogin: (QrLoginPlatform) -> Unit,
+    onOpenBridgeTab: () -> Unit,
 ) {
     val src = entry.source
-    val supportsMatchingMode = src == MusicSourceType.QQ_MUSIC || src == MusicSourceType.KUGOU_MUSIC
-    val loginPlatform: QrLoginPlatform? = when (src) {
-        MusicSourceType.QQ_MUSIC -> QrLoginPlatform.QQ
-        MusicSourceType.KUGOU_MUSIC -> QrLoginPlatform.KUGOU
-        MusicSourceType.NETEASE_CLOUD -> QrLoginPlatform.NETEASE
-        else -> null
-    }
-    val account = when (src) {
-        MusicSourceType.QQ_MUSIC -> state.qqAccount
-        MusicSourceType.KUGOU_MUSIC -> state.kugouAccount
-        MusicSourceType.NETEASE_CLOUD -> state.neteaseAccount
-        else -> null
-    }
+    val descriptor = FoliaSourcePluginRegistry.descriptorFor(src)
+    val supportsMatchingMode = descriptor.supportsMatchingMode
+    val loginPlatform: QrLoginPlatform? = descriptor.loginPlatform
+    val account = FoliaSourcePluginRegistry.accountFor(src, state)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -818,15 +914,45 @@ private fun SourceManagementRowItem(
                     }
                 }
                 val detail = when {
+                    src == MusicSourceType.BODIAN_MUSIC ->
+                        if (state.bodianAccount.loggedIn) {
+                            "已登录：${state.bodianAccount.nickname}"
+                        } else {
+                            "未登录（点击扫码登录，支持 FLAC 与逐字 lrcx）"
+                        }
+                    src == MusicSourceType.YOUTUBE_MUSIC ->
+                        when {
+                            state.youtubeMusicAccount.loggedIn -> "已登录：${state.youtubeMusicAccount.nickname}"
+                            state.ytmGuestEnabled -> "访客直听已开启（已显示在主页顶栏）"
+                            else -> "未登录（可开启访客直听或导入 Cookie）"
+                        }
+                    src == MusicSourceType.FN_MUSIC ->
+                        if (state.fnMusicConfig.connected) {
+                            "已连接 · ${state.fnMusicConfig.nickname.ifBlank { state.fnMusicConfig.username }}"
+                        } else {
+                            "未配置（前往「自托管与脚本」登录飞牛 NAS）"
+                        }
+                    src == MusicSourceType.LX_MUSIC ->
+                        if (state.lxMusicConfig.connected) {
+                            "已加载：${state.lxMusicConfig.activeScript?.name ?: "脚本"} (${state.lxMusicConfig.activePlatform.uppercase()})"
+                        } else {
+                            "未导入脚本（前往「自托管与脚本」导入 LX JS 音源）"
+                        }
                     account != null && account.loggedIn -> "已登录：${account.nickname}"
                     src == MusicSourceType.NAVIDROME_SUBSONIC && state.subsonicConfig.connected -> state.subsonicConfig.statusMessage
                     src == MusicSourceType.PC_FOLIA_STAGE && state.stageState.connected -> state.stageState.statusMessage
                     else -> entry.subtitle
                 }
+                val isPositiveDetail = (account?.loggedIn == true) ||
+                    (src == MusicSourceType.YOUTUBE_MUSIC && state.ytmGuestEnabled) ||
+                    (src == MusicSourceType.FN_MUSIC && state.fnMusicConfig.connected) ||
+                    (src == MusicSourceType.LX_MUSIC && state.lxMusicConfig.connected) ||
+                    (src == MusicSourceType.NAVIDROME_SUBSONIC && state.subsonicConfig.connected) ||
+                    (src == MusicSourceType.PC_FOLIA_STAGE && state.stageState.connected)
                 Text(
                     text = detail,
                     style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp),
-                    color = if (account?.loggedIn == true) GlassSuccessInk else GlassInkSecondary,
+                    color = if (isPositiveDetail) GlassSuccessInk else GlassInkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -868,9 +994,24 @@ private fun SourceManagementRowItem(
             if (loginPlatform != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val loggedIn = account?.loggedIn == true
+                    if (src == MusicSourceType.YOUTUBE_MUSIC) {
+                        PanelTonalPill(
+                            label = if (state.ytmGuestEnabled) "访客直听: 开" else "开启访客直听",
+                            selected = state.ytmGuestEnabled,
+                            onClick = { SpatialPlayerRepository.setYtmGuestEnabled(!state.ytmGuestEnabled) },
+                            useModalTokens = true,
+                            height = 26.dp,
+                        )
+                    }
+                    val loginActionLabel = when {
+                        loggedIn -> "切换账号"
+                        src == MusicSourceType.YOUTUBE_MUSIC -> "网页 / Cookie 登录"
+                        src == MusicSourceType.BODIAN_MUSIC -> "扫码登录"
+                        else -> "网页登录"
+                    }
                     PanelTonalPill(
-                        label = if (loggedIn) "切换账号" else "网页登录",
-                        selected = !loggedIn,
+                        label = loginActionLabel,
+                        selected = !loggedIn && !(src == MusicSourceType.YOUTUBE_MUSIC && state.ytmGuestEnabled),
                         onClick = { onOpenQrLogin(loginPlatform) },
                         useModalTokens = true,
                         height = 26.dp,
@@ -883,13 +1024,46 @@ private fun SourceManagementRowItem(
                         height = 26.dp,
                     )
                 }
+            } else if (src == MusicSourceType.FN_MUSIC || src == MusicSourceType.LX_MUSIC) {
+                val isConnected = when (src) {
+                    MusicSourceType.FN_MUSIC -> state.fnMusicConfig.connected
+                    MusicSourceType.LX_MUSIC -> state.lxMusicConfig.connected
+                    else -> false
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelTonalPill(
+                        label = "去配置",
+                        selected = !isConnected,
+                        onClick = onOpenBridgeTab,
+                        useModalTokens = true,
+                        height = 26.dp,
+                    )
+                    if (isConnected) {
+                        PanelTonalPill(
+                            label = "断开 / 清除",
+                            selected = false,
+                            onClick = {
+                                if (src == MusicSourceType.FN_MUSIC) {
+                                    SpatialPlayerRepository.disconnectFnMusic()
+                                } else {
+                                    SpatialPlayerRepository.clearSourceData(src)
+                                }
+                            },
+                            useModalTokens = true,
+                            height = 26.dp,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
+private fun SettingsVisualsAndPlaybackTab(
+    state: PlayerUiState,
+    onOpenFullAudioFx: () -> Unit,
+) {
     val chrome = LocalFoliaChromePalette.current
     val cfg = state.visualConfig
     val fadeEnabled = state.bravaisDisplayMode.name == "FEATHERED_BORDERLESS"
@@ -907,7 +1081,7 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
 
             PanelInsetDivider()
 
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "舞台配色跟随外观",
                 subtitle = "浅色外观下同步切换浅色舞台（绘光 / 花火固定暗场）",
                 checked = cfg.stageFollowsChromeTheme,
@@ -997,25 +1171,25 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
         }
     }
 
-    // 2. Bravais Explore Wall & Scale
+    // 2. Bravais Poster Wall & Scale
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        PanelSectionEyebrow(text = "空间唱片墙")
+        PanelSectionEyebrow(text = "空间海报墙")
         PanelGroupCard(useModalTokens = true) {
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "海报聚焦叠色",
                 checked = state.bravaisPosterTintEnabled,
                 onCheckedChange = { SpatialPlayerRepository.toggleBravaisPosterTint() },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "边缘渐隐",
                 checked = fadeEnabled,
                 onCheckedChange = { SpatialPlayerRepository.toggleBravaisDisplayMode() },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "有限墙模式",
-                subtitle = "不重复平铺瓷砖，外围填充越远越暗的灰砖并限制滑动范围",
+                subtitle = "不重复平铺海报，外围填充越远越暗的灰块并限制滑动范围",
                 checked = state.bravaisFiniteWallMode,
                 onCheckedChange = { SpatialPlayerRepository.setBravaisFiniteWallMode(it) },
             )
@@ -1027,7 +1201,7 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "瓷砖整体大小",
+                        text = "海报整体大小",
                         style = PicoTheme.typography.bodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
                         color = GlassInkPrimary,
                     )
@@ -1048,7 +1222,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                         }
                         Text(
                             text = "${(state.bravaisTileScale * 100).roundToInt()}%",
-                            style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                            style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                                .merge(FoliaTabularNumeralStyle),
                             color = GlassCyanInk,
                         )
                     }
@@ -1077,7 +1252,7 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "瓷砖墙底色不透明度",
+                        text = "海报墙底色不透明度",
                         style = PicoTheme.typography.bodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
                         color = GlassInkPrimary,
                     )
@@ -1098,7 +1273,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                         }
                         Text(
                             text = "${(state.bravaisBackdropOpacity * 100).roundToInt()}%",
-                            style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                            style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                                .merge(FoliaTabularNumeralStyle),
                             color = GlassCyanInk,
                         )
                     }
@@ -1164,7 +1340,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                     )
                     Text(
                         text = if (state.isMuted) "应用音量（已静音）" else "应用音量 · ${(state.appVolume * 100).roundToInt()}%",
-                        style = PicoTheme.typography.bodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                        style = PicoTheme.typography.bodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            .merge(FoliaTabularNumeralStyle),
                         color = GlassInkPrimary,
                     )
                 }
@@ -1210,7 +1387,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                         state.sleepTimerRemainingMin != null -> "剩余 ${state.sleepTimerRemainingMin} 分钟暂停"
                         else -> "未开启"
                     },
-                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                        .merge(FoliaTabularNumeralStyle),
                     color = if (state.sleepStopAfterCurrent || state.sleepTimerRemainingMin != null) GlassCyanInk else GlassInkSecondary,
                 )
             }
@@ -1236,21 +1414,21 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                 height = 29.dp,
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "暂停 / 恢复淡入淡出",
                 subtitle = "消除暂停与继续时的瞬间截断感",
                 checked = state.playbackFadeEnabled,
                 onCheckedChange = { SpatialPlayerRepository.setPlaybackFadeEnabled(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "随机一轮不重复",
                 subtitle = "洗完当前整轮歌单后再重新洗牌",
                 checked = state.shuffleRoundNoRepeat,
                 onCheckedChange = { SpatialPlayerRepository.setShuffleRoundNoRepeat(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "无法播放自动跳过",
                 subtitle = "遇到 VIP 受限或失效音源时自动切下一首",
                 checked = state.autoSkipUnplayable,
@@ -1269,7 +1447,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                 )
                 Text(
                     text = "%.2gx".format(state.playbackSpeed),
-                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                        .merge(FoliaTabularNumeralStyle),
                     color = GlassCyanInk,
                 )
             }
@@ -1286,15 +1465,13 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
 
     // 3.5 Native Audio Equalizer & FX
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        PanelSectionEyebrow(text = "原生音效与均衡器 (EQ)")
+        PanelSectionEyebrow(text = "音频效果器 (10 段 EQ 与效果链)")
         AudioEqualizerControlBlock(
             eqState = state.audioEqState,
             useModalTokens = true,
             onToggleEnabled = { SpatialPlayerRepository.setAudioEqEnabled(it) },
             onSelectPreset = { SpatialPlayerRepository.selectAudioEqPreset(it) },
-            onBandGainChange = { idx, db -> SpatialPlayerRepository.setAudioEqBandGain(idx, db) },
-            onBassBoostChange = { SpatialPlayerRepository.setAudioEqBassBoost(it) },
-            onLoudnessChange = { SpatialPlayerRepository.setAudioEqLoudness(it) },
+            onOpenFullProcessor = onOpenFullAudioFx,
         )
     }
 
@@ -1304,47 +1481,47 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         PanelSectionEyebrow(text = "歌词舞台与字幕")
         PanelGroupCard(useModalTokens = true) {
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "显示中文译文",
                 checked = cfg.showTranslation,
                 onCheckedChange = { SpatialPlayerRepository.setShowTranslation(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "显示音译 / 罗马音",
                 checked = cfg.showPhonetic,
                 onCheckedChange = { SpatialPlayerRepository.setShowPhonetic(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "顶部伴唱与和声字幕",
                 subtitle = "独立展示括号伴唱与 TTML 背景人声逐字扫光",
                 checked = cfg.showHarmonySubtitle,
                 onCheckedChange = { SpatialPlayerRepository.setShowHarmonySubtitle(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "切歌报幕卡片",
                 subtitle = "切歌时在舞台角落轻盈浮现封面与曲目信息",
                 checked = cfg.showNowPlayingCard,
                 onCheckedChange = { SpatialPlayerRepository.setShowNowPlayingCard(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "净化首尾作词作曲杂讯",
                 subtitle = "自动剔除开头与结尾的作词、作曲、编曲等制作人员行",
                 checked = cfg.filterLyricCredits,
                 onCheckedChange = { SpatialPlayerRepository.setFilterLyricCredits(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "自动跟随封面配色",
                 subtitle = "从专辑封面提取高亮主题色同步注入歌词引擎",
                 checked = cfg.useCoverThemeColors,
                 onCheckedChange = { SpatialPlayerRepository.setUseCoverThemeColors(it) },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "每首切换随机词效",
                 subtitle = "切歌时在 18 套 Folia 视觉引擎间自动轮换",
                 checked = cfg.randomVisualizerPerSong,
@@ -1352,7 +1529,7 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
             )
             PanelInsetDivider()
             if (splitSupported) {
-                SettingsSwitchRow(
+                GlassSwitchRow(
                     title = "立体效果 (XR 景深)",
                     subtitle = "控制支持分层引擎的歌词与背景前后视差",
                     checked = cfg.spatialLayeredStage,
@@ -1360,7 +1537,12 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("层间景深跨度", style = PicoTheme.typography.bodySmall, color = GlassInkSecondary)
-                    Text("${depthInt} dp", style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = GlassCyanInk)
+                    Text(
+                        "${depthInt} dp",
+                        style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            .merge(FoliaTabularNumeralStyle),
+                        color = GlassCyanInk,
+                    )
                 }
                 Slider(
                     value = cfg.zDepthDp.coerceIn(MIN_STAGE_Z_DEPTH_DP, MAX_STAGE_Z_DEPTH_DP),
@@ -1385,7 +1567,12 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
             PanelInsetDivider()
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("歌词字号缩放", style = PicoTheme.typography.bodySmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium), color = GlassInkPrimary)
-                Text("${(cfg.lyricsFontScale * 100).toInt()}%", style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = GlassCyanInk)
+                Text(
+                    "${(cfg.lyricsFontScale * 100).toInt()}%",
+                    style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                        .merge(FoliaTabularNumeralStyle),
+                    color = GlassCyanInk,
+                )
             }
             Slider(
                 value = cfg.lyricsFontScale,
@@ -1403,7 +1590,8 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
                 Text(
                     if (cfg.lyricOffsetMs > 0) "+%.1fs".format(cfg.lyricOffsetMs / 1000.0)
                     else "%.1fs".format(cfg.lyricOffsetMs / 1000.0),
-                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                    style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                        .merge(FoliaTabularNumeralStyle),
                     color = GlassCyanInk,
                 )
             }
@@ -1474,6 +1662,14 @@ private fun SettingsVisualsAndPlaybackTab(state: PlayerUiState) {
     }
 }
 
+private fun lxPlatformShortLabel(platform: String): String = when (platform.lowercase()) {
+    "kw" -> "酷我"
+    "kg" -> "酷狗"
+    "tx" -> "QQ"
+    "wy" -> "网易云"
+    else -> platform.uppercase()
+}
+
 @Composable
 private fun SettingsBridgeTab(state: PlayerUiState) {
     val chrome = LocalFoliaChromePalette.current
@@ -1483,14 +1679,14 @@ private fun SettingsBridgeTab(state: PlayerUiState) {
     var subUrl by remember(state.subsonicConfig.serverUrl) { mutableStateOf(state.subsonicConfig.serverUrl) }
     var subUser by remember(state.subsonicConfig.username) { mutableStateOf(state.subsonicConfig.username) }
     var subPass by remember(state.subsonicConfig.password) { mutableStateOf(state.subsonicConfig.password) }
+    val fn = state.fnMusicConfig
+    var fnServer by remember(fn.serverUrl) { mutableStateOf(fn.serverUrl) }
+    var fnUser by remember(fn.username) { mutableStateOf(fn.username) }
+    var fnPass by remember(fn.password) { mutableStateOf(fn.password) }
+    val lx = state.lxMusicConfig
+    var lxInput by remember { mutableStateOf("") }
     val context = LocalContext.current
-    val inputColors = TextFieldDefaults.textFieldColors(
-        textColor = GlassInkPrimary,
-        backgroundColor = chrome.modalSubtleFill,
-        focusedColor = GlassCyanInk,
-        placeholderColor = GlassInkSecondary,
-        errorColor = GlassErrorInk,
-    )
+    val inputColors = modalLiquidGlassInputColors()
     val inputTextStyle = PicoTheme.typography.bodySmall.copy(color = GlassInkPrimary)
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1611,34 +1807,346 @@ private fun SettingsBridgeTab(state: PlayerUiState) {
             }
         }
     }
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        PanelSectionEyebrow(text = "飞牛音乐 fnOS (FnMusic)")
+        PanelGroupCard(useModalTokens = true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = fnServer,
+                    onValueChange = { fnServer = it },
+                    textStyle = inputTextStyle,
+                    colors = inputColors,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("如 192.168.1.10:5666 或纯 FN ID", color = GlassInkSecondary) },
+                )
+                PanelTonalPill(
+                    label = "粘贴",
+                    selected = false,
+                    onClick = {
+                        val clip = readClipboardPlainText(context)
+                        if (clip.isNotEmpty()) fnServer = clip
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = fnUser,
+                    onValueChange = { fnUser = it },
+                    textStyle = inputTextStyle,
+                    colors = inputColors,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("飞牛音乐账号", color = GlassInkSecondary) },
+                )
+                PanelTonalPill(
+                    label = "粘贴",
+                    selected = false,
+                    onClick = {
+                        val clip = readClipboardPlainText(context)
+                        if (clip.isNotEmpty()) fnUser = clip
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextField(
+                    value = fnPass,
+                    onValueChange = { fnPass = it },
+                    textStyle = inputTextStyle,
+                    colors = inputColors,
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("密码（本地 SHA-256 摘要，不落明文）", color = GlassInkSecondary) },
+                )
+                PanelTonalPill(
+                    label = "粘贴",
+                    selected = false,
+                    onClick = {
+                        val clip = readClipboardPlainText(context)
+                        if (clip.isNotEmpty()) fnPass = clip
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelTonalPill(
+                    label = "登录并连接",
+                    selected = true,
+                    onClick = {
+                        SpatialPlayerRepository.connectFnMusic(fnServer.trim(), fnUser.trim(), fnPass)
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+                if (fn.connected) {
+                    PanelTonalPill(
+                        label = "退出登录",
+                        selected = false,
+                        onClick = { SpatialPlayerRepository.disconnectFnMusic() },
+                        useModalTokens = true,
+                        height = 30.dp,
+                    )
+                }
+            }
+            val fnStatusCaption = if (
+                fn.connected &&
+                fn.resolvedBaseUrl.isNotBlank() &&
+                !fn.statusMessage.contains(fn.resolvedBaseUrl, ignoreCase = true)
+            ) {
+                "${fn.statusMessage} · ${fn.resolvedBaseUrl}"
+            } else {
+                fn.statusMessage
+            }
+            Text(
+                text = fnStatusCaption,
+                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp),
+                color = if (fn.connected) GlassSuccessInk else GlassInkSecondary,
+            )
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        PanelSectionEyebrow(text = "LX 洛雪自定义音源 (LX Music)")
+        PanelGroupCard(useModalTokens = true) {
+            TextField(
+                value = lxInput,
+                onValueChange = { lxInput = it },
+                textStyle = inputTextStyle,
+                colors = inputColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp),
+                placeholder = { Text("粘贴 LX JS 脚本全文，或输入 https://...js 脚本直链", color = GlassInkSecondary) },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelTonalPill(
+                    label = "粘贴",
+                    selected = false,
+                    onClick = {
+                        val clip = readClipboardPlainText(context)
+                        if (clip.isNotEmpty()) lxInput = clip
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+                PanelTonalPill(
+                    label = "导入脚本",
+                    selected = true,
+                    onClick = {
+                        val trimmed = lxInput.trim()
+                        if (trimmed.isBlank()) {
+                            SpatialPlayerRepository.showTransientBanner("请先粘贴 LX JS 脚本全文或输入 https://...js 脚本直链")
+                        } else if (
+                            !trimmed.contains('\n') &&
+                            !trimmed.contains('\r') &&
+                            (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true))
+                        ) {
+                            SpatialPlayerRepository.importLxScriptFromUrl(trimmed)
+                            lxInput = ""
+                        } else {
+                            SpatialPlayerRepository.importLxScriptFromText(trimmed)
+                            lxInput = ""
+                        }
+                    },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+                PanelTonalPill(
+                    label = "扫描本地目录",
+                    selected = false,
+                    onClick = { SpatialPlayerRepository.scanExternalLxScripts() },
+                    useModalTokens = true,
+                    height = 30.dp,
+                )
+                if (lxInput.isNotEmpty()) {
+                    PanelTonalPill(
+                        label = "清空",
+                        selected = false,
+                        onClick = { lxInput = "" },
+                        useModalTokens = true,
+                        height = 30.dp,
+                    )
+                }
+            }
+
+            if (lx.scripts.isNotEmpty()) {
+                val activeScript = lx.activeScript
+                val activePlatforms = activeScript?.supportedPlatforms.orEmpty()
+                if (activePlatforms.isNotEmpty()) {
+                    PanelInsetDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "当前平台",
+                            style = PicoTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                            color = GlassInkPrimary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            activePlatforms.forEach { p ->
+                                PanelTonalPill(
+                                    label = lxPlatformShortLabel(p),
+                                    selected = lx.activePlatform.equals(p, ignoreCase = true),
+                                    onClick = { SpatialPlayerRepository.setLxActivePlatform(p) },
+                                    useModalTokens = true,
+                                    height = 26.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                PanelInsetDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    lx.scripts.forEach { rec ->
+                        val isSelectedScript = rec.id == activeScript?.id
+                        val platformsTag = rec.supportedPlatforms.joinToString(" / ") { lxPlatformShortLabel(it) }
+                        val metaLine = listOfNotNull(
+                            rec.author.takeIf { it.isNotBlank() },
+                            platformsTag.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = rec.name,
+                                        style = PicoTheme.typography.bodySmall.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = GlassInkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (rec.version.isNotBlank()) {
+                                        Text(
+                                            text = "v${rec.version}",
+                                            style = PicoTheme.typography.bodyTiny.copy(fontSize = 9.5.sp)
+                                                .merge(FoliaTabularNumeralStyle),
+                                            color = GlassInkSecondary,
+                                        )
+                                    }
+                                }
+                                if (metaLine.isNotBlank()) {
+                                    Text(
+                                        text = metaLine,
+                                        style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp),
+                                        color = GlassInkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PanelTonalPill(
+                                    label = if (isSelectedScript) "使用中" else "启用",
+                                    selected = isSelectedScript,
+                                    onClick = { SpatialPlayerRepository.selectLxScript(rec.id) },
+                                    useModalTokens = true,
+                                    height = 26.dp,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .height(26.dp)
+                                        .clip(CircleShape)
+                                        .background(chrome.modalRoseFill, CircleShape)
+                                        .spatialHoverEffect()
+                                        .clickable { SpatialPlayerRepository.removeLxScript(rec.id) }
+                                        .padding(horizontal = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "删除",
+                                        style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                                        color = GlassErrorInk,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = lx.statusMessage,
+                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp),
+                color = if (lx.connected) GlassSuccessInk else GlassInkSecondary,
+            )
+        }
+    }
 }
+
+private const val FOLIA_SPACE_GITHUB_URL = "https://github.com/Chitius/folia-space"
 
 @Composable
 private fun SettingsAboutAndCreditsTab() {
     val chrome = LocalFoliaChromePalette.current
-    val badgeShape = RoundedCornerShape(14.dp)
+    val context = LocalContext.current
 
-    // 1. Clean understated brand card (no clutter tags)
+    // 1. Clean understated brand card with synced circular launcher icon & GitHub icon link
     PanelGroupCard(useModalTokens = true) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
+            Image(
+                painter = painterResource(currentFoliaLogoResId()),
+                contentDescription = "Folia Space",
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(badgeShape)
-                    .background(chrome.modalSubtleFill, badgeShape)
-                    .padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(currentFoliaLogoResId()),
-                    contentDescription = "Folia Space",
-                    modifier = Modifier.size(40.dp),
-                )
-            }
+                    .clip(CircleShape)
+                    .then(
+                        if (!chrome.isDark) {
+                            Modifier.border(0.6.dp, chrome.modalSectionBorder, CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1653,8 +2161,9 @@ private fun SettingsAboutAndCreditsTab() {
                         color = GlassInkPrimary,
                     )
                     Text(
-                        text = "V0.1.0",
-                        style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold),
+                        text = "V0.2.0",
+                        style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
+                            .merge(FoliaTabularNumeralStyle),
                         color = GlassCyanInk,
                     )
                 }
@@ -1663,6 +2172,26 @@ private fun SettingsAboutAndCreditsTab() {
                     style = PicoTheme.typography.bodySmall,
                     color = GlassInkSecondary,
                 )
+            }
+            SpatialHoverBackingBox(
+                onClick = {
+                    val launched = runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(FOLIA_SPACE_GITHUB_URL))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        true
+                    }.getOrDefault(false)
+                    if (!launched) {
+                        writeClipboardPlainText(context, "Folia Space GitHub", FOLIA_SPACE_GITHUB_URL)
+                        SpatialPlayerRepository.showTransientBanner("未检测到浏览器，已复制 GitHub 仓库链接")
+                    }
+                },
+                active = true,
+                activeFill = chrome.modalSubtleFill,
+                activeBorder = chrome.modalSectionBorder,
+                modifier = Modifier.size(34.dp),
+            ) {
+                GitHubMarkGlyph(tint = GlassInkPrimary, size = 17.dp)
             }
         }
     }
@@ -1732,7 +2261,6 @@ private fun SettingsAboutAndCreditsTab() {
 
 @Composable
 private fun SettingsAiThemeTab(state: PlayerUiState) {
-    val chrome = LocalFoliaChromePalette.current
     val context = LocalContext.current
     val settings = state.aiThemeSettings
     var apiUrl by remember(settings.apiUrl) { mutableStateOf(settings.apiUrl) }
@@ -1742,13 +2270,7 @@ private fun SettingsAiThemeTab(state: PlayerUiState) {
         state.aiThemeStatus == AiThemeGenerationStatus.TESTING_CONNECTION
     val isError = state.aiThemeStatus == AiThemeGenerationStatus.ERROR
 
-    val inputColors = TextFieldDefaults.textFieldColors(
-        textColor = GlassInkPrimary,
-        backgroundColor = chrome.modalSubtleFill,
-        focusedColor = GlassCyanInk,
-        placeholderColor = GlassInkSecondary,
-        errorColor = GlassErrorInk,
-    )
+    val inputColors = modalLiquidGlassInputColors()
     val inputTextStyle = PicoTheme.typography.bodySmall.copy(color = GlassInkPrimary)
 
     // 1. Provider Preset & Connection
@@ -1969,7 +2491,7 @@ private fun SettingsAiThemeTab(state: PlayerUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         PanelSectionEyebrow(text = "自动生成与缓存")
         PanelGroupCard(useModalTokens = true) {
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "切歌时自动生成 AI 主题",
                 subtitle = "仅在已配置 API Key 且该曲未缓存时触发",
                 checked = settings.autoGenerateOnTrackChange,
@@ -1978,7 +2500,7 @@ private fun SettingsAiThemeTab(state: PlayerUiState) {
                 },
             )
             PanelInsetDivider()
-            SettingsSwitchRow(
+            GlassSwitchRow(
                 title = "优先使用已缓存 AI 主题",
                 subtitle = "切歌命中本地缓存时自动应用该曲 AI 配色",
                 checked = settings.preferCachedAiTheme,
@@ -1994,7 +2516,8 @@ private fun SettingsAiThemeTab(state: PlayerUiState) {
             ) {
                 Text(
                     text = "已缓存 ${state.aiThemeCacheCount} 首单曲主题",
-                    style = PicoTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    style = PicoTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                        .merge(FoliaTabularNumeralStyle),
                     color = GlassInkSecondary,
                 )
                 PanelTonalPill(

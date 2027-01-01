@@ -11,6 +11,9 @@ import com.example.foliaspatial.p7f3a9c12.model.OnlineAudioQuality
 import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaCookieUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHashUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import com.example.foliaspatial.p7f3a9c12.sources.optCleanString
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -24,8 +27,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.max
@@ -48,11 +49,11 @@ data class QrPollResult(
  */
 class NetEaseStandaloneClient {
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val http = FoliaHttpClients.newClient(
+        connectTimeoutSec = 8L,
+        readTimeoutSec = 15L,
+        writeTimeoutSec = 12L,
+    )
 
     private val formMedia = "application/x-www-form-urlencoded".toMediaType()
 
@@ -86,7 +87,11 @@ class NetEaseStandaloneClient {
                 if (normalized.isEmpty()) {
                     throw IllegalArgumentException("Cookie 不能为空")
                 }
-                val merged = mergeCookies(prefs(ctx).getString(KEY_COOKIE, "").orEmpty(), normalized)
+                val merged = FoliaCookieUtils.mergeCookies(
+                    prefs(ctx).getString(KEY_COOKIE, "").orEmpty(),
+                    normalized,
+                    ignoreDeleted = true,
+                )
                 prefs(ctx).edit().putString(KEY_COOKIE, merged).apply()
                 fetchAccountProfile(ctx).getOrElse {
                     getSavedAccount(ctx)
@@ -180,9 +185,13 @@ class NetEaseStandaloneClient {
                     802 -> QrPollResult(802, "已扫码，请在手机上确认登录")
                     803 -> {
                         val existing = prefs(ctx).getString(KEY_COOKIE, "").orEmpty()
-                        val fromHeaders = extractCookieMapFromSetHeaders(resp.setCookies)
+                        val fromHeaders = FoliaCookieUtils.parseSetCookieHeaders(resp.setCookies, ignoreDeleted = true)
                         val fromBody = parseManualCookie(resp.json.optCleanString("cookie"))
-                        val merged = mergeCookies(mergeCookies(existing, fromBody), fromHeaders)
+                        val merged = FoliaCookieUtils.mergeCookies(
+                            FoliaCookieUtils.mergeCookies(existing, fromBody, ignoreDeleted = true),
+                            fromHeaders,
+                            ignoreDeleted = true,
+                        )
                         prefs(ctx).edit().putString(KEY_COOKIE, merged).apply()
 
                         val profile = fetchAccountProfile(ctx).getOrElse {
@@ -501,7 +510,7 @@ class NetEaseStandaloneClient {
         )
         val requestId = "${System.currentTimeMillis()}_${Random.nextInt(1000, 9999)}"
         cookieMap["requestId"] = requestId
-        cookieMap.putAll(parseCookieMap(savedCookie))
+        cookieMap.putAll(FoliaCookieUtils.parseCookieMap(savedCookie, ignoreDeleted = true))
 
         val csrf = cookieMap["__csrf"].orEmpty()
         val headerObj = JSONObject()
@@ -522,7 +531,7 @@ class NetEaseStandaloneClient {
             .put("header", headerObj)
         val params = encryptEapiParams(apiPath, fullPayload.toString())
 
-        val cookieHeader = cookieMap.entries.joinToString("; ") { (k, v) -> "$k=$v" }
+        val cookieHeader = FoliaCookieUtils.formatCookieHeader(cookieMap)
         val request = Request.Builder()
             .url("$BASE_URL$eapiPath")
             .header("User-Agent", USER_AGENT)
@@ -661,57 +670,14 @@ class NetEaseStandaloneClient {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun parseCookieMap(raw: String): LinkedHashMap<String, String> {
-        val map = LinkedHashMap<String, String>()
-        if (raw.isBlank()) return map
-        raw.split(';').forEach { part ->
-            val trimmed = part.trim()
-            if (trimmed.isEmpty()) return@forEach
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) return@forEach
-            val key = trimmed.substring(0, eqIdx).trim()
-            val value = trimmed.substring(eqIdx + 1).trim()
-            if (key.isNotEmpty() && value.isNotEmpty() && !value.equals("deleted", ignoreCase = true)) {
-                map[key] = value
-            }
-        }
-        return map
-    }
-
     private fun parseManualCookie(raw: String): Map<String, String> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyMap()
         if (!trimmed.contains('=')) {
             return mapOf("MUSIC_U" to trimmed)
         }
-        return parseCookieMap(trimmed)
+        return FoliaCookieUtils.parseCookieMap(trimmed, ignoreDeleted = true)
     }
-
-    private fun extractCookieMapFromSetHeaders(headers: List<String>): Map<String, String> {
-        val map = LinkedHashMap<String, String>()
-        headers.forEach { header ->
-            val pair = header.substringBefore(';').trim()
-            val eqIdx = pair.indexOf('=')
-            if (eqIdx <= 0) return@forEach
-            val key = pair.substring(0, eqIdx).trim()
-            val value = pair.substring(eqIdx + 1).trim()
-            if (key.isNotEmpty() && value.isNotEmpty() && !value.equals("deleted", ignoreCase = true)) {
-                map[key] = value
-            }
-        }
-        return map
-    }
-
-    private fun mergeCookies(existing: String, updates: Map<String, String>): String {
-        val map = parseCookieMap(existing)
-        updates.forEach { (k, v) ->
-            if (k.isNotBlank() && v.isNotBlank()) map[k] = v
-        }
-        return map.entries.joinToString("; ") { (k, v) -> "$k=$v" }
-    }
-
-    private fun mergeCookies(existing: String, updates: String): String =
-        mergeCookies(existing, parseCookieMap(updates))
 
     private fun upgradeHttps(url: String): String {
         val trimmed = url.trim()
@@ -773,39 +739,14 @@ class NetEaseStandaloneClient {
          */
         fun encryptEapiParams(apiPath: String, jsonText: String): String {
             val message = "nobody${apiPath}use${jsonText}md5forencrypt"
-            val digest = md5HexLower(message)
+            val digest = FoliaHashUtils.md5Hex(message)
             val payload = "${apiPath}${EAPI_DELIM}${jsonText}${EAPI_DELIM}${digest}"
 
             val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
             val secretKey = SecretKeySpec(EAPI_KEY.toByteArray(Charsets.UTF_8), "AES")
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             val encrypted = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
-            return encrypted.toHexUpper()
+            return FoliaHashUtils.bytesToHexUpper(encrypted)
         }
-
-        private fun md5HexLower(input: String): String {
-            val md = MessageDigest.getInstance("MD5")
-            val bytes = md.digest(input.toByteArray(Charsets.UTF_8))
-            val sb = StringBuilder(bytes.size * 2)
-            for (b in bytes) {
-                val v = b.toInt() and 0xFF
-                sb.append(HEX_LOWER[v ushr 4])
-                sb.append(HEX_LOWER[v and 0x0F])
-            }
-            return sb.toString()
-        }
-
-        private fun ByteArray.toHexUpper(): String {
-            val sb = StringBuilder(size * 2)
-            for (b in this) {
-                val v = b.toInt() and 0xFF
-                sb.append(HEX_UPPER[v ushr 4])
-                sb.append(HEX_UPPER[v and 0x0F])
-            }
-            return sb.toString()
-        }
-
-        private val HEX_LOWER = "0123456789abcdef".toCharArray()
-        private val HEX_UPPER = "0123456789ABCDEF".toCharArray()
     }
 }

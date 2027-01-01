@@ -3,11 +3,11 @@ package com.example.foliaspatial.p7f3a9c12.mods
 import com.example.foliaspatial.p7f3a9c12.model.FoliumCompatibilityLevel
 import com.example.foliaspatial.p7f3a9c12.model.FoliumCompatibilityReport
 import com.example.foliaspatial.p7f3a9c12.model.FoliumMarketModItem
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -44,12 +44,12 @@ object FoliumMarketplaceClient {
     )
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(35, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        FoliaHttpClients.newClient(
+            connectTimeoutSec = 12L,
+            readTimeoutSec = 25L,
+            callTimeoutSec = 35L,
+            followRedirects = true,
+        )
     }
 
     fun evaluateCompatibility(
@@ -132,6 +132,7 @@ object FoliumMarketplaceClient {
             val previewObj = o.optJSONObject("preview")
             val previewRawUrl = previewObj?.optString("url", "")?.trim().orEmpty()
             val previewUrl = resolveMarketUrl(cleanBase, previewRawUrl)
+            val foliaSpaceMeta = FoliumVisualModStore.parseFoliaSpaceMeta(o.optJSONObject("foliaSpace"))
             val compat = evaluateCompatibility(
                 hasClient = hasClient,
                 hasMain = hasMain,
@@ -160,12 +161,14 @@ object FoliumMarketplaceClient {
                     previewUrl = previewUrl,
                     keyLabel = o.optString("keyLabel", "").trim().takeIf { it.isNotEmpty() },
                     compatibility = compat,
+                    foliaSpace = foliaSpaceMeta,
                 ),
             )
         }
         out.sortedWith(
             compareBy<FoliumMarketModItem>(
                 { compatRank(it.compatibility.level) },
+                { if (it.foliaSpace?.picoOptimized == true) 0 else 1 },
                 { originRank(it.origin) },
                 { it.name.lowercase() },
                 { it.id.lowercase() },

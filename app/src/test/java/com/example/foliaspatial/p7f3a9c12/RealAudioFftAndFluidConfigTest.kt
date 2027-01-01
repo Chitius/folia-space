@@ -93,7 +93,7 @@ class RealAudioFftAndFluidConfigTest {
         assertEquals("空", FoliaBackgroundMode.SORA.displayName)
         assertEquals("通用", FoliaBackgroundMode.COMMON.displayName)
         val lumDarkField = cfg.getJSONObject("visualizerTunings").getJSONObject("lumiere").getDouble("darkField")
-        assertTrue("Expected translucent darkField < 0.30, got $lumDarkField", lumDarkField < 0.30)
+        assertEquals(0.75, lumDarkField, 0.001)
 
         val aud = JSONObject(FoliaWebPayloadBuilder.buildAudioJson(state, telemetry))
         assertEquals(165.0, aud.getDouble("audioPower"), 0.5)
@@ -116,7 +116,7 @@ class RealAudioFftAndFluidConfigTest {
         for (id in expected) {
             assertTrue("Missing visualizerTunings[$id]", tunings.has(id))
         }
-        assertEquals("low", tunings.getJSONObject("machi").getJSONObject("quality").getString("shadows"))
+        assertEquals("off", tunings.getJSONObject("machi").getJSONObject("quality").getString("shadows"))
         assertTrue(tunings.getJSONObject("machi").getJSONObject("views").has("konbini"))
         assertEquals(0, tunings.getJSONObject("tempera").getJSONArray("layerImages").length())
         assertEquals(false, tunings.getJSONObject("tempera").getBoolean("postProcessTextureCompression"))
@@ -127,7 +127,10 @@ class RealAudioFftAndFluidConfigTest {
         assertFalse(tCfg.getJSONObject("visualizerTunings").getJSONObject("sonnet").getBoolean("showOnlyText"))
         assertTrue(tCfg.getJSONObject("visualizerTunings").getJSONObject("sonnet").getBoolean("showGiantDecorativeText"))
         val cCfg = JSONObject(FoliaWebPayloadBuilder.buildConfigJson(state, transparent = true, isCompanion = true))
-        assertEquals("none", cCfg.getJSONObject("visualizerTunings").getJSONObject("monet").getString("portraitSource"))
+        assertEquals("cover", cCfg.getJSONObject("visualizerTunings").getJSONObject("monet").getString("portraitSource"))
+        val cHiddenPortrait = state.copy(visualConfig = state.visualConfig.copy(monetShowPortrait = false))
+        val cCfgHidden = JSONObject(FoliaWebPayloadBuilder.buildConfigJson(cHiddenPortrait, transparent = true, isCompanion = true))
+        assertEquals("none", cCfgHidden.getJSONObject("visualizerTunings").getJSONObject("monet").getString("portraitSource"))
         assertFalse(cCfg.getJSONObject("visualizerTunings").getJSONObject("sonnet").getBoolean("showOnlyText"))
         assertTrue(cCfg.getJSONObject("visualizerTunings").getJSONObject("sonnet").getBoolean("showBackgroundMg"))
     }
@@ -142,10 +145,12 @@ class RealAudioFftAndFluidConfigTest {
         assertFalse(FoliaVisualizerMode.METAPHOR.supportsSpatialLayerSplit)
         assertFalse(FoliaVisualizerMode.TUNE.supportsSpatialLayerSplit)
 
-        // Default LUMIERE + 11 framed/extruded modes enable true 3-plane XR stereo lyric elevation.
+        // Default LUMIERE + 10 framed/extruded modes enable true 3-plane XR stereo lyric elevation.
+        // HANABI stays unified 2D (supportsSpatialLayerSplit = false) to avoid awkward stereo edge truncation.
         assertTrue(FoliaVisualizerMode.LUMIERE.supportsSpatialLayerSplit)
         assertTrue(FoliaVisualizerMode.TILT.supportsSpatialLayerSplit)
-        assertTrue(FoliaVisualizerMode.HANABI.supportsSpatialLayerSplit)
+        assertFalse(FoliaVisualizerMode.HANABI.supportsSpatialLayerSplit)
+        assertFalse(SpatialVisualConfig(visualizerMode = FoliaVisualizerMode.HANABI).isSpatialSplitEffective())
         assertTrue(FoliaVisualizerMode.MONET.supportsSpatialLayerSplit)
         assertTrue(FoliaVisualizerMode.PENDOLO.supportsSpatialLayerSplit)
         assertTrue(FoliaVisualizerMode.FUME.supportsSpatialLayerSplit)
@@ -179,7 +184,7 @@ class RealAudioFftAndFluidConfigTest {
 
         val tunings = splitCfg.getJSONObject("visualizerTunings")
         val lumiere = tunings.getJSONObject("lumiere")
-        assertEquals(0.38, lumiere.getDouble("fogDensity"), 0.001)
+        assertEquals(0.96, lumiere.getDouble("fogDensity"), 0.001)
         assertEquals(0.0, lumiere.getDouble("darkField"), 0.001)
         assertFalse(lumiere.getBoolean("textOnly"))
         assertEquals(1.0, lumiere.getDouble("echo"), 0.001)
@@ -194,7 +199,7 @@ class RealAudioFftAndFluidConfigTest {
                 spatialSplitDecor = true,
             ),
         ).getJSONObject("visualizerTunings").getJSONObject("lumiere")
-        assertEquals(0.38, opaqueSplitLumiere.getDouble("fogDensity"), 0.001)
+        assertEquals(0.96, opaqueSplitLumiere.getDouble("fogDensity"), 0.001)
         assertFalse(opaqueSplitLumiere.getBoolean("textOnly"))
         assertFalse(opaqueSplitLumiere.getBoolean("overlayFrame"))
         assertTrue(opaqueSplitLumiere.getBoolean("lineArt"))
@@ -261,7 +266,7 @@ class RealAudioFftAndFluidConfigTest {
         val claddagh = tunings.getJSONObject("claddagh")
         assertFalse(claddagh.getBoolean("showAxisLine"))
         assertEquals(20, claddagh.getInt("ellipseTiltDeg"))
-        assertEquals(1.05, claddagh.getDouble("radiusScale"), 0.001)
+        assertEquals(1.24, claddagh.getDouble("radiusScale"), 0.001)
 
         val flatCladdagh = JSONObject(
             FoliaWebPayloadBuilder.buildConfigJson(
@@ -443,9 +448,8 @@ class RealAudioFftAndFluidConfigTest {
         assertEquals(0.45, nomand.getDouble("lensDistortionSpread"), 0.001)
         assertEquals(0.30, nomand.getDouble("lensDistortionBulge"), 0.001)
         assertEquals(0.65, nomand.getDouble("lensDistortionDispersion"), 0.001)
-        assertTrue(nomand.getBoolean("overlayEnabled"))
-        val expectedOverlayOpacity = (1.0 - baseState.visualConfig.backgroundVibrancy.coerceIn(0.25f, 0.95f) * 0.78).coerceIn(0.14, 0.45)
-        assertEquals(expectedOverlayOpacity, nomand.getDouble("overlayOpacity"), 0.001)
+        assertEquals(baseState.visualConfig.backgroundOverlayEnabled, nomand.getBoolean("overlayEnabled"))
+        assertEquals(baseState.visualConfig.backgroundOverlayOpacity.toDouble(), nomand.getDouble("overlayOpacity"), 0.001)
 
         val sora = bg.getJSONObject("sora").getJSONObject("tuning")
         assertFalse(sora.getBoolean("blank"))
@@ -608,5 +612,115 @@ class RealAudioFftAndFluidConfigTest {
             "Expected #root CSS custom-property frustum scale transform, got: $insetCss",
             insetCss.contains("var(--folia-frustum-scale"),
         )
+    }
+
+    @Test
+    fun partitaConfigAndSpatialFixesCssPreventLongLineHorizontalOverflow() {
+        val partitaState = PlayerUiState(
+            visualConfig = SpatialVisualConfig(
+                visualizerMode = FoliaVisualizerMode.PARTITA,
+                lyricsFontScale = 1.0f,
+                partitaShowGuideLines = true,
+            ),
+        )
+        val stageCfg = JSONObject(
+            FoliaWebPayloadBuilder.buildConfigJson(
+                state = partitaState,
+                transparent = true,
+                spatialSplitDecor = true,
+                isCompanion = false,
+            ),
+        )
+        val stagePartita = stageCfg.getJSONObject("visualizerTunings").getJSONObject("partita")
+        assertTrue(stagePartita.getBoolean("avoidOverlap"))
+        assertTrue(stagePartita.getBoolean("showGuideLines"))
+        assertEquals(18, stagePartita.getInt("staggerMin"))
+        assertEquals(56, stagePartita.getInt("staggerMax"))
+        assertEquals(0.84, stageCfg.getDouble("lyricsFontScale"), 0.01)
+
+        val compCfg = JSONObject(
+            FoliaWebPayloadBuilder.buildConfigJson(
+                state = partitaState,
+                transparent = true,
+                fontScaleBoost = 0.68f,
+                isCompanion = true,
+            ),
+        )
+        val compPartita = compCfg.getJSONObject("visualizerTunings").getJSONObject("partita")
+        assertEquals(14, compPartita.getInt("staggerMin"))
+        assertEquals(44, compPartita.getInt("staggerMax"))
+        assertEquals(0.68 * 0.90, compCfg.getDouble("lyricsFontScale"), 0.01)
+
+        val stageCss = com.example.foliaspatial.p7f3a9c12.ui.web.buildSpatialFixesCss(
+            transparent = true,
+            isCompanion = false,
+            chromeVisible = true,
+            modeId = "partita",
+            spatialSplitDecor = true,
+        )
+        assertTrue("Expected symmetric 13% safe horizontal inset for Partita useOverlapFit", stageCss.contains("padding-left: 13% !important; padding-right: 13% !important;"))
+        assertTrue("Expected Partita line box-sizing rule", stageCss.contains("#root [data-overlap-fit-line]"))
+        assertTrue("Expected Partita row inline padding for guide-line alignment", stageCss.contains("#root [data-overlap-fit-row]"))
+
+        val compCss = com.example.foliaspatial.p7f3a9c12.ui.web.buildSpatialFixesCss(
+            transparent = true,
+            isCompanion = true,
+            chromeVisible = false,
+            modeId = "partita",
+        )
+        assertTrue("Expected 11% safe horizontal inset for Companion Partita", compCss.contains("padding-left: 11% !important; padding-right: 11% !important;"))
+
+        // Verify line-synced LRC is split into semantic-ready tokens sharing exact line [startTime, endTime]
+        // ONLY for Partita (preserving stairs & guide-line width without faking karaoke timing).
+        val lrcLines = listOf(
+            com.example.foliaspatial.p7f3a9c12.model.LyricLine(
+                index = 0,
+                startMs = 29_000L,
+                endMs = 34_000L,
+                text = "这风褛我给你磨到有襟花",
+                syllables = emptyList(),
+                isSyntheticSyllables = true,
+            ),
+            com.example.foliaspatial.p7f3a9c12.model.LyricLine(
+                index = 1,
+                startMs = 35_000L,
+                endMs = 39_500L,
+                text = "Never gonna give you up!",
+                syllables = emptyList(),
+                isSyntheticSyllables = true,
+            ),
+        )
+        val partitaLrcJson = JSONObject(
+            FoliaWebPayloadBuilder.buildConfigJson(
+                state = partitaState.copy(parsedLyrics = lrcLines),
+                transparent = true,
+                spatialSplitDecor = true,
+            ),
+        )
+        val lyricsObj = partitaLrcJson.getJSONObject("lyrics")
+        assertFalse("Line-synced LRC must keep isWordByWord = false", lyricsObj.getBoolean("isWordByWord"))
+        val cnWords = lyricsObj.getJSONArray("lines").getJSONObject(0).getJSONArray("words")
+        assertEquals(11, cnWords.length())
+        for (i in 0 until cnWords.length()) {
+            val w = cnWords.getJSONObject(i)
+            assertEquals(29.0, w.getDouble("startTime"), 1e-4)
+            assertEquals(34.0, w.getDouble("endTime"), 1e-4)
+        }
+        val enWords = lyricsObj.getJSONArray("lines").getJSONObject(1).getJSONArray("words")
+        assertEquals(6, enWords.length()) // "Never ", "gonna ", "give ", "you ", "up", "!"
+        assertEquals("Never ", enWords.getJSONObject(0).getString("text"))
+        assertEquals("!", enWords.getJSONObject(5).getString("text"))
+
+        // Other modes keep a single whole-line word for line-synced LRC.
+        val lumiereLrcJson = JSONObject(
+            FoliaWebPayloadBuilder.buildConfigJson(
+                state = PlayerUiState(
+                    parsedLyrics = lrcLines,
+                    visualConfig = SpatialVisualConfig(visualizerMode = FoliaVisualizerMode.LUMIERE),
+                ),
+                transparent = true,
+            ),
+        )
+        assertEquals(1, lumiereLrcJson.getJSONObject("lyrics").getJSONArray("lines").getJSONObject(0).getJSONArray("words").length())
     }
 }

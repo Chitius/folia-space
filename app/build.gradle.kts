@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.chitius.foliaspace"
         minSdk = 35
         targetSdk = 35
-        versionCode = 1
-        versionName = "V0.1.0"
+        versionCode = 2
+        versionName = "V0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "x86_64")) }

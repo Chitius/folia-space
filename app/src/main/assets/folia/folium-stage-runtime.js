@@ -29,6 +29,7 @@
     coverUrl: null,
     transparent: false,
     isDaylight: false,
+    stageSceneMode: 'none',
     display: {
       showText: true,
       lyricsFontScale: 1.0,
@@ -66,9 +67,387 @@
     enabled: false,
     activeVisualizerId: null,
     activeBackgroundId: null,
+    perfProfile: null,
     mods: [],
     params: {},
   };
+
+  var DEFAULT_PERF_PROFILE = {
+    mode: 'balanced',
+    dprScale: 1.0,
+    renderQuality: 'balanced',
+    maxFps: 60,
+    shadowBlurScale: 0.60,
+    disableWebGlAntialias: false,
+    simplifyCssFilters: false,
+  };
+
+  var currentPerfProfile = Object.assign({}, DEFAULT_PERF_PROFILE);
+  var activePerfSig = 'balanced|1|balanced|60|0.6|false|false';
+  var activeModMaxDpr = null;
+  var modExecutionDepth = 0;
+  var lastModFrameTs = 0;
+
+  function normalizePerfProfile(raw) {
+    if (!raw || typeof raw !== 'object') return Object.assign({}, DEFAULT_PERF_PROFILE);
+    var mode = typeof raw.mode === 'string' && raw.mode.trim() ? raw.mode.trim() : DEFAULT_PERF_PROFILE.mode;
+    var dpr = Number(raw.dprScale);
+    if (!isFinite(dpr) || dpr < 0.5 || dpr > 2.5) dpr = DEFAULT_PERF_PROFILE.dprScale;
+    var quality = (raw.renderQuality === 'low' || raw.renderQuality === 'high' || raw.renderQuality === 'balanced')
+      ? raw.renderQuality
+      : DEFAULT_PERF_PROFILE.renderQuality;
+    var maxFps = Number(raw.maxFps);
+    if (!isFinite(maxFps) || maxFps < 0) maxFps = 0;
+    var blurScale = Number(raw.shadowBlurScale);
+    if (!isFinite(blurScale) || blurScale < 0 || blurScale > 1.0) blurScale = DEFAULT_PERF_PROFILE.shadowBlurScale;
+    return {
+      mode: mode,
+      dprScale: dpr,
+      renderQuality: quality,
+      maxFps: Math.round(maxFps),
+      shadowBlurScale: blurScale,
+      disableWebGlAntialias: !!raw.disableWebGlAntialias,
+      simplifyCssFilters: !!raw.simplifyCssFilters,
+    };
+  }
+
+  function perfProfileSignature(p) {
+    return p.mode + '|' + p.dprScale + '|' + p.renderQuality + '|' + p.maxFps + '|' + p.shadowBlurScale + '|' + (!!p.disableWebGlAntialias) + '|' + (!!p.simplifyCssFilters);
+  }
+
+  function isInsideFoliumModHost(el) {
+    var cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.hasAttribute && cur.hasAttribute('data-folium-host')) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  function computeEffectiveModDpr(maxDprOverride) {
+    var base = currentPerfProfile.dprScale;
+    var cap = Number(maxDprOverride);
+    if (isFinite(cap) && cap >= 0.5 && cap <= 2.0) {
+      return Math.min(base, cap);
+    }
+    return base;
+  }
+
+  function syncModDprOverride(wantModActive, maxDprOverride) {
+    try {
+      activeModMaxDpr = wantModActive && isFinite(Number(maxDprOverride))
+        ? Math.max(0.5, Math.min(2.0, Number(maxDprOverride)))
+        : null;
+      window.__foliaModPerfDpr = wantModActive ? computeEffectiveModDpr(activeModMaxDpr) : null;
+    } catch (e) {}
+  }
+
+  // Strictly scoped Canvas hook: optimizes 2D shadowBlur & WebGL antialias ONLY for canvases created
+  // or mounted inside community Folium visual mods (never touches built-in React/Pixi/Three stages!).
+  (function installScopedModCanvasOptimizer() {
+    try {
+      if (window.__foliumCanvasOptimizerInstalled) return;
+      if (typeof HTMLCanvasElement === 'undefined' || !HTMLCanvasElement.prototype || typeof HTMLCanvasElement.prototype.getContext !== 'function') return;
+      window.__foliumCanvasOptimizerInstalled = true;
+      var origGetContext = HTMLCanvasElement.prototype.getContext;
+      var ctx2dProto = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
+      var shadowBlurDesc = ctx2dProto ? Object.getOwnPropertyDescriptor(ctx2dProto, 'shadowBlur') : null;
+
+      HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+        var inMod = modExecutionDepth > 0 || isInsideFoliumModHost(this);
+        if (!inMod) {
+          return origGetContext.apply(this, arguments);
+        }
+        var kind = String(type || '').toLowerCase();
+        var nextAttrs = attrs;
+        if ((kind === 'webgl' || kind === 'webgl2' || kind === 'experimental-webgl') && currentPerfProfile.disableWebGlAntialias) {
+          nextAttrs = Object.assign({}, attrs || {}, { antialias: false, powerPreference: 'default' });
+        }
+        var ctx = origGetContext.call(this, type, nextAttrs);
+        if (ctx && kind === '2d' && shadowBlurDesc && typeof shadowBlurDesc.set === 'function' && !ctx.__foliumShadowHooked) {
+          try {
+            ctx.__foliumShadowHooked = true;
+            var rawBlur = 0;
+            Object.defineProperty(ctx, 'shadowBlur', {
+              configurable: true,
+              enumerable: true,
+              get: function () { return rawBlur; },
+              set: function (v) {
+                var num = Number(v);
+                rawBlur = isFinite(num) && num > 0 ? num : 0;
+                var scale = currentPerfProfile.shadowBlurScale;
+                var eff = rawBlur * scale;
+                if (eff < 0.5) eff = 0;
+                shadowBlurDesc.set.call(this, eff);
+              },
+            });
+          } catch (e) {}
+        }
+        return ctx;
+      };
+    } catch (e) {}
+  })();
+
+  function buildIframePerfShimScript(profile) {
+    var p = normalizePerfProfile(profile);
+    var isEmu = false;
+    try {
+      if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.isEmulator === 'function') {
+        isEmu = !!window.FoliaSpatialNative.isEmulator();
+      }
+    } catch (e) {}
+    var baseDpr = computeEffectiveModDpr(activeModMaxDpr);
+    var dpr = isEmu ? Math.min(1.0, baseDpr) : baseDpr;
+    var dprLiteral = Number(dpr.toFixed(3));
+    var disableAA = !!p.disableWebGlAntialias;
+    var simplifyCss = !!p.simplifyCssFilters;
+    var blurScale = Number(p.shadowBlurScale.toFixed(3));
+    var maxFps = Math.max(0, Math.round(p.maxFps || 0));
+
+    var parts = [];
+    parts.push('<script>(function(){');
+    parts.push('if(window.__foliumIframePerfShim)return;window.__foliumIframePerfShim=true;');
+    parts.push(
+      'try{Object.defineProperty(window,"devicePixelRatio",{configurable:false,enumerable:true,get:function(){return ' +
+        dprLiteral + ';}});}catch(e){}'
+    );
+    if (simplifyCss) {
+      // Lightweight CSS filter optimizer for heavy DOM+WebGL community mods (e.g. Prism Euphoria):
+      // caps expensive animated full-screen blur(46px) -> blur(8px), removes per-glyph blur(9px)
+      // transitions, trims giant 80px text-shadows, and disables backdrop-filter in PERFORMANCE mode.
+      parts.push(
+        'try{' +
+          'function tuneCss(){' +
+            'try{' +
+              'if(!document.getElementById("__foliumPerfStyle")){' +
+                'var st=document.createElement("style");st.id="__foliumPerfStyle";' +
+                'st.textContent="*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;will-change:auto!important;}";' +
+                '(document.head||document.documentElement).appendChild(st);' +
+              '}' +
+              'var sheets=document.styleSheets||[];' +
+              'for(var si=0;si<sheets.length;si++){' +
+                'var rules;try{rules=sheets[si].cssRules;}catch(e){continue;}' +
+                'if(!rules)continue;' +
+                'for(var ri=0;ri<rules.length;ri++){' +
+                  'var r=rules[ri];if(!r||!r.style)continue;' +
+                  'var fl=r.style.filter;' +
+                  'if(fl&&fl.indexOf("blur(")!==-1){' +
+                    'var sel=String(r.selectorText||"");' +
+                    'if(sel.indexOf(".ch")!==-1||sel.indexOf("span")!==-1){r.style.filter="none";}' +
+                    'else{r.style.filter=fl.replace(/blur\\((\\d+(?:\\.\\d+)?)px\\)/gi,function(m,n){var v=parseFloat(n);return v>10?"blur(8px)":m;});}' +
+                  '}' +
+                  'var ts=r.style.textShadow;' +
+                  'if(ts&&ts!=="none"){' +
+                    'r.style.textShadow=ts.replace(/(\\d+(?:\\.\\d+)?)px\\s+(\\d+(?:\\.\\d+)?)px\\s+(\\d+(?:\\.\\d+)?)px/gi,function(m,x,y,b){var bv=parseFloat(b);return bv>14?(x+"px "+y+"px 12px"):m;});' +
+                  '}' +
+                '}' +
+              '}' +
+            '}catch(e){}' +
+          '}' +
+          'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",tuneCss,{once:true});}else{tuneCss();}' +
+          'setTimeout(tuneCss,180);' +
+        '}catch(e){}'
+      );
+    }
+    if (disableAA || blurScale < 0.99) {
+      parts.push(
+        'try{' +
+          'var dAA=' + (disableAA ? 'true' : 'false') + ';' +
+          'var bS=' + blurScale + ';' +
+          'var oGC=HTMLCanvasElement.prototype.getContext;' +
+          'var c2p=typeof CanvasRenderingContext2D!=="undefined"?CanvasRenderingContext2D.prototype:null;' +
+          'var sbD=c2p?Object.getOwnPropertyDescriptor(c2p,"shadowBlur"):null;' +
+          'if(typeof oGC==="function"){' +
+            'HTMLCanvasElement.prototype.getContext=function(t,a){' +
+              'var k=String(t||"").toLowerCase();' +
+              'var na=a;' +
+              'if(dAA&&(k==="webgl"||k==="webgl2"||k==="experimental-webgl")){' +
+                'na=Object.assign({},a||{},{antialias:false,powerPreference:"default"});' +
+              '}' +
+              'var ctx=(arguments.length<2&&na===a)?oGC.call(this,t):oGC.call(this,t,na);' +
+              'if(ctx&&k==="2d"&&bS<0.99&&sbD&&typeof sbD.set==="function"&&!ctx.__foliumShadowHooked){' +
+                'try{' +
+                  'ctx.__foliumShadowHooked=true;' +
+                  'var rb=0;' +
+                  'Object.defineProperty(ctx,"shadowBlur",{' +
+                    'configurable:true,enumerable:true,' +
+                    'get:function(){return rb;},' +
+                    'set:function(v){' +
+                      'var n=Number(v);rb=isFinite(n)&&n>0?n:0;' +
+                      'var eff=rb*bS;if(eff<0.5)eff=0;' +
+                      'sbD.set.call(this,eff);' +
+                    '}' +
+                  '});' +
+                '}catch(e){}' +
+              '}' +
+              'return ctx;' +
+            '};' +
+          '}' +
+        '}catch(e){}'
+      );
+    }
+    if (maxFps > 0) {
+      var minInterval = Number(Math.max(0, (1000 / maxFps) - 1.5).toFixed(3));
+      parts.push(
+        'try{' +
+          'if(typeof window.requestAnimationFrame==="function"){' +
+            'var oRAF=window.requestAnimationFrame.bind(window);' +
+            'var oCAF=typeof window.cancelAnimationFrame==="function"?window.cancelAnimationFrame.bind(window):null;' +
+            'var minInt=' + minInterval + ';' +
+            'var nId=1,q=Object.create(null),cnt=0,nRaf=0,lastTs=-1,curB=null;' +
+            'function pump(ts){' +
+              'nRaf=0;' +
+              'if(cnt<=0)return;' +
+              'if(lastTs>=0&&(ts-lastTs)<minInt){nRaf=oRAF(pump);return;}' +
+              'lastTs=ts;' +
+              'var b=q;q=Object.create(null);cnt=0;curB=b;' +
+              'var ks=Object.keys(b);' +
+              'for(var i=0;i<ks.length;i++){' +
+                'var fn=b[ks[i]];' +
+                'if(typeof fn==="function"){try{fn(ts);}catch(err){try{console.error(err);}catch(_){}}}' +
+              '}' +
+              'curB=null;' +
+              'if(cnt>0&&!nRaf){nRaf=oRAF(pump);}' +
+            '}' +
+            'window.requestAnimationFrame=function(cb){' +
+              'if(typeof cb!=="function")return 0;' +
+              'var id=nId++;q[id]=cb;cnt++;' +
+              'if(!nRaf){nRaf=oRAF(pump);}' +
+              'return id;' +
+            '};' +
+            'window.cancelAnimationFrame=function(id){' +
+              'if(curB&&curB[id]){delete curB[id];}' +
+              'if(q[id]){' +
+                'delete q[id];cnt--;' +
+                'if(cnt<=0){cnt=0;if(nRaf&&oCAF){oCAF(nRaf);nRaf=0;}}' +
+              '}' +
+            '};' +
+          '}' +
+        '}catch(e){}'
+      );
+    }
+    parts.push('})();<\/script>');
+    return parts.join('');
+  }
+
+  function injectIframePerfShim(html) {
+    if (typeof html !== 'string' || !html) return html;
+    if (html.indexOf('__foliumIframePerfShim') !== -1) return html;
+    var shim = buildIframePerfShimScript(currentPerfProfile);
+    var headMatch = /<head\b[^>]*>/i.exec(html);
+    if (headMatch) {
+      var pos = headMatch.index + headMatch[0].length;
+      return html.slice(0, pos) + shim + html.slice(pos);
+    }
+    var htmlMatch = /<html\b[^>]*>/i.exec(html);
+    if (htmlMatch) {
+      var hPos = htmlMatch.index + htmlMatch[0].length;
+      return html.slice(0, hPos) + shim + html.slice(hPos);
+    }
+    var docMatch = /<!doctype[^>]*>/i.exec(html);
+    if (docMatch) {
+      var dPos = docMatch.index + docMatch[0].length;
+      return html.slice(0, dPos) + shim + html.slice(dPos);
+    }
+    return shim + html;
+  }
+
+  // Penetrate sandboxed `srcdoc` <iframe> community mods (e.g., Three.js / Canvas2D LIZI visualizers)
+  // so DPR scaling, WebGL AA override, 2D shadowBlur scaling, and rAF FPS pacing apply inside their
+  // isolated Window without ever touching non-mod iframes.
+  (function installScopedModIframeOptimizer() {
+    try {
+      if (window.__foliumIframeOptimizerInstalled) return;
+      window.__foliumIframeOptimizerInstalled = true;
+
+      var iframeProto = typeof HTMLIFrameElement !== 'undefined' ? HTMLIFrameElement.prototype : null;
+      var srcdocDesc = iframeProto ? Object.getOwnPropertyDescriptor(iframeProto, 'srcdoc') : null;
+      var origSrcdocGet = srcdocDesc && typeof srcdocDesc.get === 'function' ? srcdocDesc.get : null;
+      var origSrcdocSet = srcdocDesc && typeof srcdocDesc.set === 'function' ? srcdocDesc.set : null;
+
+      var elemProto = typeof Element !== 'undefined' ? Element.prototype : null;
+      var origSetAttribute = elemProto && typeof elemProto.setAttribute === 'function' ? elemProto.setAttribute : null;
+
+      function patchSingleIframeSrcdoc(iframe) {
+        try {
+          if (!iframe || iframe.tagName !== 'IFRAME') return;
+          if (!iframe.hasAttribute('srcdoc')) return;
+          var curHtml = origSrcdocGet ? origSrcdocGet.call(iframe) : iframe.getAttribute('srcdoc');
+          if (typeof curHtml !== 'string' || !curHtml || curHtml.indexOf('__foliumIframePerfShim') !== -1) return;
+          var patched = injectIframePerfShim(curHtml);
+          if (patched !== curHtml) {
+            if (origSrcdocSet) origSrcdocSet.call(iframe, patched);
+            else if (origSetAttribute) origSetAttribute.call(iframe, 'srcdoc', patched);
+          }
+        } catch (e) {}
+      }
+
+      if (srcdocDesc && origSrcdocSet) {
+        Object.defineProperty(iframeProto, 'srcdoc', {
+          configurable: true,
+          enumerable: true,
+          get: function () {
+            return origSrcdocGet ? origSrcdocGet.call(this) : this.getAttribute('srcdoc');
+          },
+          set: function (val) {
+            var nextVal = val;
+            if (typeof val === 'string' && (modExecutionDepth > 0 || isInsideFoliumModHost(this))) {
+              nextVal = injectIframePerfShim(val);
+            }
+            return origSrcdocSet.call(this, nextVal);
+          },
+        });
+      }
+
+      if (origSetAttribute) {
+        elemProto.setAttribute = function (name, value) {
+          if (
+            this &&
+            this.tagName === 'IFRAME' &&
+            typeof name === 'string' &&
+            name.toLowerCase() === 'srcdoc' &&
+            typeof value === 'string' &&
+            (modExecutionDepth > 0 || isInsideFoliumModHost(this))
+          ) {
+            return origSetAttribute.call(this, name, injectIframePerfShim(value));
+          }
+          return origSetAttribute.apply(this, arguments);
+        };
+      }
+
+      // Safety net for async mods that assign `iframe.srcdoc` on a detached element after an await
+      // and subsequently insert it into a `[data-folium-host]` container.
+      var nodeProto = typeof Node !== 'undefined' ? Node.prototype : null;
+      if (nodeProto && typeof nodeProto.appendChild === 'function') {
+        var origAppendChild = nodeProto.appendChild;
+        nodeProto.appendChild = function (child) {
+          if (bootstrap.enabled && child && child.nodeType === 1) {
+            if (child.tagName === 'IFRAME') {
+              if (isInsideFoliumModHost(this)) patchSingleIframeSrcdoc(child);
+            } else if (isInsideFoliumModHost(this) && typeof child.querySelectorAll === 'function') {
+              var nested = child.querySelectorAll('iframe[srcdoc]');
+              for (var ni = 0; ni < nested.length; ni++) patchSingleIframeSrcdoc(nested[ni]);
+            }
+          }
+          return origAppendChild.call(this, child);
+        };
+      }
+      if (nodeProto && typeof nodeProto.insertBefore === 'function') {
+        var origInsertBefore = nodeProto.insertBefore;
+        nodeProto.insertBefore = function (child, refNode) {
+          if (bootstrap.enabled && child && child.nodeType === 1) {
+            if (child.tagName === 'IFRAME') {
+              if (isInsideFoliumModHost(this)) patchSingleIframeSrcdoc(child);
+            } else if (isInsideFoliumModHost(this) && typeof child.querySelectorAll === 'function') {
+              var nested = child.querySelectorAll('iframe[srcdoc]');
+              for (var ni = 0; ni < nested.length; ni++) patchSingleIframeSrcdoc(nested[ni]);
+            }
+          }
+          return origInsertBefore.call(this, child, refNode);
+        };
+      }
+    } catch (e) {}
+  })();
 
   var modLoadEpoch = 0;
   var loadedMods = {};     // modId -> { sig, disposers: [], error: null }
@@ -127,6 +506,7 @@
   }
   var activeMounts = {
     visualizer: null,      // { fullId, songSig, cleanup, notify, emitTime, emitFrame }
+    vizBackdrop: null,     // { fullId, songSig, cleanup, notify, emitTime, emitFrame } (optional dual-plane backdrop)
     background: null,      // { fullId, cleanup, notify, emitTime, emitFrame }
     stageLayers: {},       // fullId -> { fullId, cleanup, notify, emitTime, emitFrame }
   };
@@ -423,8 +803,52 @@
     }
   }
 
+  function resolveEffectiveHostBackground(def) {
+    var ov = def && def.surfaceOverride;
+    if (ov === 'transparent') return true;
+    if (ov === 'opaque') return false;
+    var mode = def && def.foliaSpace && def.foliaSpace.spatialMode;
+    if (mode === 'transparent-layer' || mode === 'dual-plane') return true;
+    if (mode === 'opaque-stage' || mode === 'volumetric-3d') return false;
+    return !(def && def.hostBackground === false);
+  }
+
+  function isCompanionHostWindow() {
+    try {
+      if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.isCompanionWindow === 'function') {
+        return !!window.FoliaSpatialNative.isCompanionWindow();
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function buildFoliaSpaceMountContext(def) {
+    var fsMeta = (def && def.foliaSpace) || null;
+    var isComp = isCompanionHostWindow();
+    var effHostBg = resolveEffectiveHostBackground(def);
+    var maxDpr = fsMeta && isFinite(Number(fsMeta.maxDpr))
+      ? Math.max(0.5, Math.min(2.0, Number(fsMeta.maxDpr)))
+      : null;
+    var safeMarginPct = fsMeta && isFinite(Number(fsMeta.safeMarginPct))
+      ? Math.max(0, Math.min(20, Math.round(Number(fsMeta.safeMarginPct))))
+      : 8;
+    return Object.freeze({
+      host: 'folia-space-pico',
+      specVersion: 1,
+      picoOptimized: !!(fsMeta && fsMeta.picoOptimized),
+      spatialMode: (fsMeta && fsMeta.spatialMode) || null,
+      isCompanion: isComp,
+      spatialSplitActive: !isComp && hostState.transparent && effHostBg,
+      stageSceneMode: hostState.stageSceneMode || 'none',
+      maxDpr: maxDpr,
+      safeMarginPct: safeMarginPct,
+      perfMode: currentPerfProfile.mode,
+      effectiveDpr: computeEffectiveModDpr(maxDpr),
+    });
+  }
+
   // ---------- Mount Scope & Context Builders ----------
-  function createMountController(container, modId, where, kind, def, isBackground) {
+  function createMountController(container, modId, where, kind, def, isBackground, mountFnOverride) {
     var changeListeners = [];
     var timeListeners = [];
     var frameListeners = [];
@@ -435,8 +859,11 @@
 
     function safeCall(fn, arg) {
       if (ended) return;
+      modExecutionDepth++;
       try { fn(arg); } catch (err) {
         console.error('[FoliumRuntime] ' + modId + ' (' + where + ') error:', err);
+      } finally {
+        modExecutionDepth--;
       }
     }
 
@@ -509,6 +936,7 @@
         getSettings: function () { return readScopeSettings(scopeKey, def.settings || []); },
         getCoverUrl: function () { return hostState.coverUrl; },
         audio: sharedAudioApi,
+        foliaSpace: buildFoliaSpaceMountContext(def),
       }, baseHelpers));
     } else {
       ctx = Object.freeze(Object.assign({
@@ -534,9 +962,13 @@
         getCoverUrl: function () { return hostState.coverUrl; },
         getDisplay: function () { return hostState.display; },
         getSettings: function () { return readScopeSettings(scopeKey, def.settings || []); },
-        getSurface: function () { return Object.freeze({ transparent: hostState.transparent, hostBackground: def.hostBackground !== false }); },
+        getSurface: function () {
+          var effBg = resolveEffectiveHostBackground(def);
+          return Object.freeze({ transparent: hostState.transparent, hostBackground: effBg && !hostState.transparent });
+        },
         getLayout: function () { return null; },
         audio: sharedAudioApi,
+        foliaSpace: buildFoliaSpaceMountContext(def),
       }, baseHelpers));
     }
 
@@ -558,8 +990,10 @@
     }
 
     var returnedDispose = null;
+    var targetMountFn = typeof mountFnOverride === 'function' ? mountFnOverride : def.mount;
+    modExecutionDepth++;
     try {
-      var res = def.mount(mountRoot, ctx);
+      var res = targetMountFn(mountRoot, ctx);
       if (typeof res === 'function') returnedDispose = res;
       else if (res && typeof res.then === 'function') {
         res.then(function (d) {
@@ -571,11 +1005,14 @@
       }
     } catch (err) {
       handleMountFailure(err);
+    } finally {
+      modExecutionDepth--;
     }
 
     return {
       fullId: def.fullId,
       songSig: hostState.songSig,
+      perfSig: activePerfSig,
       notify: function () {
         for (var i = 0; i < changeListeners.length; i++) safeCall(changeListeners[i]);
       },
@@ -611,6 +1048,7 @@
 
   function hasAnyActiveLoop() {
     if (activeMounts.visualizer && activeMounts.visualizer.hasLoopSubscribers()) return true;
+    if (activeMounts.vizBackdrop && activeMounts.vizBackdrop.hasLoopSubscribers()) return true;
     if (activeMounts.background && activeMounts.background.hasLoopSubscribers()) return true;
     var keys = Object.keys(activeMounts.stageLayers);
     for (var i = 0; i < keys.length; i++) {
@@ -632,22 +1070,37 @@
     var lineChanged = nextIdx !== hostState.lineIndex;
     if (lineChanged) hostState.lineIndex = nextIdx;
 
+    var maxFps = currentPerfProfile.maxFps;
+    var minIntervalMs = maxFps > 0 ? ((1000 / maxFps) - 1.5) : 0;
+    var shouldEmitFrame = lineChanged || minIntervalMs <= 0 || !lastModFrameTs || (ts - lastModFrameTs) >= minIntervalMs;
+    if (shouldEmitFrame) {
+      lastModFrameTs = ts;
+    }
+
     if (activeMounts.background) {
       if (lineChanged) activeMounts.background.notify();
-      activeMounts.background.emitFrame(ts);
+      if (shouldEmitFrame) activeMounts.background.emitFrame(ts);
+    }
+    if (activeMounts.vizBackdrop) {
+      if (lineChanged) activeMounts.vizBackdrop.notify();
+      if (shouldEmitFrame) activeMounts.vizBackdrop.emitFrame(ts);
     }
     if (activeMounts.visualizer) {
       if (lineChanged) activeMounts.visualizer.notify();
-      activeMounts.visualizer.emitTime(tSec);
-      activeMounts.visualizer.emitFrame(ts);
+      if (shouldEmitFrame) {
+        activeMounts.visualizer.emitTime(tSec);
+        activeMounts.visualizer.emitFrame(ts);
+      }
     }
     var layerKeys = Object.keys(activeMounts.stageLayers);
     for (var i = 0; i < layerKeys.length; i++) {
       var m = activeMounts.stageLayers[layerKeys[i]];
       if (!m) continue;
       if (lineChanged) m.notify();
-      m.emitTime(tSec);
-      m.emitFrame(ts);
+      if (shouldEmitFrame) {
+        m.emitTime(tSec);
+        m.emitFrame(ts);
+      }
     }
 
     if (hasAnyActiveLoop()) {
@@ -661,9 +1114,29 @@
 
     var wantVizId = bootstrap.enabled ? bootstrap.activeVisualizerId : null;
     var vizDef = wantVizId ? registry.visualizers[wantVizId] : null;
+    var isCompanionWindow = isCompanionHostWindow();
+    var wantBgId = (bootstrap.enabled && !isCompanionWindow) ? bootstrap.activeBackgroundId : null;
+    var bgDef = wantBgId ? registry.backgrounds[wantBgId] : null;
+
+    var activeMaxDpr = null;
+    var vizMaxDpr = vizDef && vizDef.foliaSpace && isFinite(Number(vizDef.foliaSpace.maxDpr))
+      ? Number(vizDef.foliaSpace.maxDpr)
+      : null;
+    var bgMaxDpr = bgDef && bgDef.foliaSpace && isFinite(Number(bgDef.foliaSpace.maxDpr))
+      ? Number(bgDef.foliaSpace.maxDpr)
+      : null;
+    if (vizMaxDpr !== null && bgMaxDpr !== null) activeMaxDpr = Math.min(vizMaxDpr, bgMaxDpr);
+    else if (vizMaxDpr !== null) activeMaxDpr = vizMaxDpr;
+    else if (bgMaxDpr !== null) activeMaxDpr = bgMaxDpr;
+
+    // Update community-mod DPR override strictly BEFORE mounting/unmounting canvases so
+    // mods allocate at the active performance tier (clamped by optional foliaSpace.maxDpr)
+    // and built-in visualizers stay crisp 2.0x!
+    syncModDprOverride(!!(vizDef || bgDef), activeMaxDpr);
+
     if (vizDef) {
       hostEls.visualizer.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:15;display:block;visibility:visible;opacity:1;';
-      if (!activeMounts.visualizer || activeMounts.visualizer.fullId !== vizDef.fullId || activeMounts.visualizer.songSig !== hostState.songSig) {
+      if (!activeMounts.visualizer || activeMounts.visualizer.fullId !== vizDef.fullId || activeMounts.visualizer.songSig !== hostState.songSig || activeMounts.visualizer.perfSig !== activePerfSig) {
         if (activeMounts.visualizer) activeMounts.visualizer.cleanup();
         activeMounts.visualizer = createMountController(hostEls.visualizer, vizDef.modId, 'visualizer ' + vizDef.fullId, 'visualizer', vizDef, false);
       } else {
@@ -678,16 +1151,23 @@
       setBuiltinReactStageHidden(false);
     }
 
-    var isCompanionWindow = false;
-    try {
-      if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.isCompanionWindow === 'function') {
-        isCompanionWindow = !!window.FoliaSpatialNative.isCompanionWindow();
+    // Optional `dual-plane` visualizer custom backdrop (`mountBackdrop`): mounted ONLY on flat Main Stage
+    // when no dedicated background mod is active; automatically unmounted in XR stereo split or Companion!
+    var wantVizBackdrop = !!(vizDef && typeof vizDef.mountBackdrop === 'function' && !bgDef && !isCompanionWindow && !hostState.transparent);
+    if (wantVizBackdrop) {
+      if (!activeMounts.vizBackdrop || activeMounts.vizBackdrop.fullId !== vizDef.fullId || activeMounts.vizBackdrop.songSig !== hostState.songSig || activeMounts.vizBackdrop.perfSig !== activePerfSig) {
+        if (activeMounts.vizBackdrop) activeMounts.vizBackdrop.cleanup();
+        activeMounts.vizBackdrop = createMountController(hostEls.bg, vizDef.modId, 'visualizerBackdrop ' + vizDef.fullId, 'background', vizDef, true, vizDef.mountBackdrop);
+      } else {
+        activeMounts.vizBackdrop.notify();
       }
-    } catch (e) {}
-    var wantBgId = (bootstrap.enabled && !isCompanionWindow) ? bootstrap.activeBackgroundId : null;
-    var bgDef = wantBgId ? registry.backgrounds[wantBgId] : null;
+    } else if (activeMounts.vizBackdrop) {
+      activeMounts.vizBackdrop.cleanup();
+      activeMounts.vizBackdrop = null;
+    }
+
     if (bgDef) {
-      if (!activeMounts.background || activeMounts.background.fullId !== bgDef.fullId) {
+      if (!activeMounts.background || activeMounts.background.fullId !== bgDef.fullId || activeMounts.background.perfSig !== activePerfSig) {
         if (activeMounts.background) activeMounts.background.cleanup();
         activeMounts.background = createMountController(hostEls.bg, bgDef.modId, 'background ' + bgDef.fullId, 'background', bgDef, true);
       } else {
@@ -719,7 +1199,7 @@
       var wId = wantLayerIds[k];
       var lDef = desiredLayers[wId];
       var targetEl = lDef.slot === 'player.stage.back' ? hostEls.stageBack : hostEls.stageFront;
-      if (!activeMounts.stageLayers[wId] || activeMounts.stageLayers[wId].songSig !== hostState.songSig) {
+      if (!activeMounts.stageLayers[wId] || activeMounts.stageLayers[wId].songSig !== hostState.songSig || activeMounts.stageLayers[wId].perfSig !== activePerfSig) {
         if (activeMounts.stageLayers[wId]) activeMounts.stageLayers[wId].cleanup();
         activeMounts.stageLayers[wId] = createMountController(targetEl, lDef.modId, 'stageLayer ' + lDef.fullId, 'stageLayer', lDef, false);
       } else {
@@ -743,6 +1223,7 @@
           hostBackground: e.hostBackground,
           previewUrl: e.previewUrl || null,
           settings: e.settings || [],
+          foliaSpace: e.foliaSpace || null,
         };
       }),
       backgrounds: Object.keys(registry.backgrounds).map(function (id) {
@@ -832,13 +1313,20 @@
           hostBackground: !(def.hostLayers && def.hostLayers.background === false),
           previewUrl: previewUrl,
           settings: normalizeSettingsSchema(def.settings),
+          foliaSpace: modMeta.foliaSpace || null,
+          surfaceOverride: modMeta.surfaceOverride || 'auto',
           mount: def.mount,
+          mountBackdrop: typeof def.mountBackdrop === 'function' ? def.mountBackdrop : null,
         };
         var unregister = function () {
           delete registry.visualizers[fullId];
           if (activeMounts.visualizer && activeMounts.visualizer.fullId === fullId) {
             activeMounts.visualizer.cleanup();
             activeMounts.visualizer = null;
+          }
+          if (activeMounts.vizBackdrop && activeMounts.vizBackdrop.fullId === fullId) {
+            activeMounts.vizBackdrop.cleanup();
+            activeMounts.vizBackdrop = null;
           }
           reportRegistryToHost();
         };
@@ -860,6 +1348,7 @@
           label: resolveLabel(def.label, localId),
           order: isFinite(Number(def.order)) ? Number(def.order) : 500,
           settings: normalizeSettingsSchema(def.settings),
+          foliaSpace: modMeta.foliaSpace || null,
           mount: def.mount,
         };
         var unregister = function () {
@@ -889,6 +1378,7 @@
           localId: localId,
           slot: slot,
           order: isFinite(Number(def.order)) ? Number(def.order) : 500,
+          foliaSpace: modMeta.foliaSpace || null,
           mount: def.mount,
         };
         var unregister = function () {
@@ -980,6 +1470,11 @@
     return Object.freeze({
       host: Object.freeze({ name: 'Folia Space', version: '1.2.3', folium: Object.freeze({ major: 2, minor: 5 }) }),
       env: Object.freeze({ context: 'main', platform: 'pico-os-6' }),
+      foliaSpace: Object.freeze({
+        specVersion: 1,
+        platform: 'pico-os-6',
+        supportedSpatialModes: Object.freeze(['transparent-layer', 'opaque-stage', 'dual-plane', 'volumetric-3d']),
+      }),
       mod: Object.freeze({ id: modId, name: modMeta.name || modId, version: modMeta.version || '1.0.0' }),
       log: modLogger,
       i18n: modI18n,
@@ -991,7 +1486,7 @@
         notify: function () {},
       }),
       visualizer: Object.freeze({
-        getRenderQuality: function () { return 'balanced'; },
+        getRenderQuality: function () { return currentPerfProfile.renderQuality; },
       }),
       theme: sharedThemeApi,
       lyrics: sharedLyricsApi,
@@ -1037,7 +1532,10 @@
 
   async function syncModsInternal(nextBootstrap) {
     bootstrap = nextBootstrap || bootstrap;
+    currentPerfProfile = normalizePerfProfile(bootstrap.perfProfile);
+    activePerfSig = perfProfileSignature(currentPerfProfile);
     if (!bootstrap.enabled) {
+      syncModDprOverride(false);
       Object.keys(loadedMods).forEach(unloadMod);
       reconcileMounts();
       reportRegistryToHost();
@@ -1060,7 +1558,7 @@
       if (!nextMeta) {
         unloadMod(curId);
       } else {
-        var nextSig = (nextMeta.version || '') + '|' + (nextMeta.client || '');
+        var nextSig = (nextMeta.version || '') + '|' + (nextMeta.client || '') + '|' + (nextMeta.surfaceOverride || 'auto') + '|' + JSON.stringify(nextMeta.foliaSpace || null);
         if (loadedMods[curId].sig !== nextSig) unloadMod(curId);
       }
     }
@@ -1075,7 +1573,7 @@
       if (loadedMods[meta.id]) continue;
 
       modLoadEpoch++;
-      var modRec = { sig: (meta.version || '') + '|' + (meta.client || ''), disposers: [], calledUnsupported: [] };
+      var modRec = { sig: (meta.version || '') + '|' + (meta.client || '') + '|' + (meta.surfaceOverride || 'auto') + '|' + JSON.stringify(meta.foliaSpace || null), disposers: [], calledUnsupported: [] };
       loadedMods[meta.id] = modRec;
       delete modErrors[meta.id];
 
@@ -1149,6 +1647,7 @@
     hostState.config = cfg;
     hostState.transparent = !!cfg.transparentBackground;
     hostState.isDaylight = !!cfg.isDaylight;
+    hostState.stageSceneMode = typeof cfg.stageSceneMode === 'string' && cfg.stageSceneMode ? cfg.stageSceneMode : 'none';
     hostState.coverUrl = cfg.coverUrl || null;
     if (cfg.song) {
       hostState.song = Object.freeze({
@@ -1209,6 +1708,7 @@
     hostState.lineIndex = nextLineIdx;
     if (pausedChanged || lineChanged) {
       if (activeMounts.background) activeMounts.background.notify();
+      if (activeMounts.vizBackdrop) activeMounts.vizBackdrop.notify();
       if (activeMounts.visualizer) activeMounts.visualizer.notify();
       Object.keys(activeMounts.stageLayers).forEach(function (k) {
         if (activeMounts.stageLayers[k]) activeMounts.stageLayers[k].notify();
@@ -1254,6 +1754,8 @@
       tunings: Object.keys(registry.tunings),
       activeViz: activeMounts.visualizer ? activeMounts.visualizer.fullId : null,
       activeBg: activeMounts.background ? activeMounts.background.fullId : null,
+      perfProfile: currentPerfProfile,
+      effectiveDpr: window.devicePixelRatio,
       errors: modErrors,
     });
   };

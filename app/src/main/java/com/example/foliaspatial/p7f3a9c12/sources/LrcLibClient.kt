@@ -9,24 +9,28 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import java.net.URLEncoder
-import java.util.Collections
-import java.util.concurrent.TimeUnit
 
 /**
  * Automatic synced-lyric fallback and candidate search via public LRCLIB API.
  */
 object LrcLibClient {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private const val MAX_CACHE_ENTRIES = 128
 
-    private val cache: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
+    private val client: OkHttpClient = FoliaHttpClients.newClient(
+        connectTimeoutSec = 5L,
+        readTimeoutSec = 8L,
+    )
+
+    private val cacheLock = Any()
+    private val cache = object : LinkedHashMap<String, String>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
 
     suspend fun searchSyncedLyrics(title: String, artist: String): String? = withContext(Dispatchers.IO) {
         val key = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
-        cache[key]?.let { return@withContext it }
+        synchronized(cacheLock) { cache[key] }?.let { return@withContext it }
 
         runCatching {
             val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
@@ -42,7 +46,7 @@ object LrcLibClient {
                     val obj = arr.optJSONObject(i) ?: continue
                     val synced = obj.optString("syncedLyrics")
                     if (synced.isNotBlank() && synced != "null") {
-                        cache[key] = synced
+                        synchronized(cacheLock) { cache[key] = synced }
                         return@withContext synced
                     }
                 }

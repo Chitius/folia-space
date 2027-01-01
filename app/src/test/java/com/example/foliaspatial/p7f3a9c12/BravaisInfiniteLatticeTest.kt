@@ -2,38 +2,28 @@ package com.example.foliaspatial.p7f3a9c12
 
 import com.example.foliaspatial.p7f3a9c12.model.PlaybackOrderMode
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.BravaisShapePool
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.BravaisTileBakeSpec
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.CollectionSeamCollapsedWidth
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.CollectionSeamFullWidth
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.extractPrimaryAuthSignature
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.shouldAutoSubmitExtractedCookie
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.OffscreenSpineSide
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.BravaisTileBakeSpec
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.VerticalTitleSegment
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.VisibleTileCandidate
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.buildHorizontalFadeStopPositions
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.buildTileBakeCacheKey
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.buildVerticalFadeStopPositions
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeCollectionSpineVerticalAlpha
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeFeatheredTileAlpha
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeHorizontalEdgeFadeAlpha
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computePreReservedHoverScale
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRadialConvexDomeZ
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRotatedTileScreenBounds
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileHorizontalFadeSpan
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileMinInsetPx
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileVerticalFadeSpan
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeUniformPopScale
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.computeVerticalEdgeFadeAlpha
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.extractPrimaryAuthSignature
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.formatCollectionTrackBadge
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.mapToroidalItemIndex
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.posMod
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.resolveEdgeFadeMode
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.resolveOffscreenSpineSide
-import com.example.foliaspatial.p7f3a9c12.ui.spatial.selectBlockTemplateIndex
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.shouldAutoSubmitExtractedCookie
 import com.example.foliaspatial.p7f3a9c12.ui.spatial.tokenizeVerticalEditorialTitle
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,36 +68,6 @@ class BravaisInfiniteLatticeTest {
     }
 
     @Test
-    fun selectBlockTemplateIndexDiffersAcrossImmediateNeighbors() {
-        for (row in -5..5) {
-            for (col in -5..5) {
-                val here = selectBlockTemplateIndex(col, row, 4)
-                val right = selectBlockTemplateIndex(col + 1, row, 4)
-                val down = selectBlockTemplateIndex(col, row + 1, 4)
-                assertNotEquals("Horizontal neighbors ($col,$row) share template $here", here, right)
-                assertNotEquals("Vertical neighbors ($col,$row) share template $here", here, down)
-            }
-        }
-    }
-
-    @Test
-    fun mapToroidalItemIndexCoversEveryItemWithoutOutOfBounds() {
-        assertEquals(-1, mapToroidalItemIndex(0, 0, 0, 0))
-        val itemCount = 29
-        val seen = mutableSetOf<Int>()
-        for (row in -3..3) {
-            for (col in -3..3) {
-                for (slot in 0 until 12) {
-                    val idx = mapToroidalItemIndex(col, row, slot, itemCount)
-                    assertTrue("Index $idx out of bounds for count=$itemCount", idx in 0 until itemCount)
-                    seen.add(idx)
-                }
-            }
-        }
-        assertEquals("Expected all $itemCount items covered across lattice", itemCount, seen.size)
-    }
-
-    @Test
     fun formatCollectionTrackBadgePadsCorrectly() {
         assertEquals("01", formatCollectionTrackBadge(0, 29))
         assertEquals("09", formatCollectionTrackBadge(8, 29))
@@ -129,19 +89,6 @@ class BravaisInfiniteLatticeTest {
     }
 
     @Test
-    fun computeUniformPopScaleBoundsPerEdgeOverhangBelowGap() {
-        val smallTileDp = 140f
-        val heroTileDp = 440f
-        val smallScale = computeUniformPopScale(smallTileDp, overhangTotalDp = 11f)
-        val heroScale = computeUniformPopScale(heroTileDp, overhangTotalDp = 11f)
-        val smallPerSide = (smallTileDp * (smallScale - 1f)) / 2f
-        val heroPerSide = (heroTileDp * (heroScale - 1f)) / 2f
-        assertTrue("small per-side overhang $smallPerSide exceeds 8dp gap", smallPerSide < 8f)
-        assertTrue("hero per-side overhang $heroPerSide exceeds 8dp gap", heroPerSide < 8f)
-        assertTrue("small tile should expand more proportionally than hero", smallScale > heroScale)
-    }
-
-    @Test
     fun preReservedHoverScaleStaysStrictlyInsideZeroGapOuterSlot() {
         val margin = 4f
         val guard = 0.45f
@@ -160,138 +107,10 @@ class BravaisInfiniteLatticeTest {
     }
 
     @Test
-    fun toroidal4x4BlockRecyclingHasZeroCollisionsAndMatchingTemplates() {
-        for (baseRow in listOf(-6, -1, 0, 5)) {
-            for (baseCol in listOf(-10, -2, 0, 7)) {
-                val keys = mutableSetOf<Pair<Int, Int>>()
-                for (r in baseRow until baseRow + 4) {
-                    for (c in baseCol until baseCol + 4) {
-                        val mc = posMod(c, 4)
-                        val mr = posMod(r, 4)
-                        assertTrue("Duplicate toroidal key ($mc, $mr) in 4x4 window", keys.add(mc to mr))
-                        assertEquals(
-                            "Template mismatch for ($c,$r) vs ($mc,$mr)",
-                            selectBlockTemplateIndex(c, r, 4),
-                            selectBlockTemplateIndex(mc, mr, 4),
-                        )
-                    }
-                }
-                assertEquals(16, keys.size)
-            }
-        }
-    }
-
-    @Test
-    fun featheredBoundaryMathCullsTruncatedTilesAndFadesEdgesSmoothly() {
-        val safeL = 18f
-        val safeT = 76f
-        val safeR = 1742f
-        val safeB = 928f
-        val feather = 136f
-
-        // Centered tile: fully opaque 1.0f
-        val centerInset = computeTileMinInsetPx(
-            tileLeftPx = 600f, tileTopPx = 350f, tileWidthPx = 220f, tileHeightPx = 180f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = 0f,
-        )
-        assertTrue("Expected positive center inset >= feather, got $centerInset", centerInset >= feather)
-        assertEquals(1f, computeFeatheredTileAlpha(centerInset, feather), 0.0001f)
-
-        // Near-edge tile: strictly between minVisibleAlpha and 1.0f, monotonic as inset grows
-        val nearInsetA = computeTileMinInsetPx(
-            tileLeftPx = 30f, tileTopPx = 350f, tileWidthPx = 140f, tileHeightPx = 140f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = 0f,
-        )
-        val nearInsetB = computeTileMinInsetPx(
-            tileLeftPx = 90f, tileTopPx = 350f, tileWidthPx = 140f, tileHeightPx = 140f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = 0f,
-        )
-        val alphaA = computeFeatheredTileAlpha(nearInsetA, feather)
-        val alphaB = computeFeatheredTileAlpha(nearInsetB, feather)
-        assertTrue("alphaA ($alphaA) should be semi-transparent", alphaA > 0.16f && alphaA < 1f)
-        assertTrue("alphaB ($alphaB) should be brighter than alphaA ($alphaA)", alphaB > alphaA)
-
-        // Straddling left edge: negative inset -> culled (0f)
-        val cutInset = computeTileMinInsetPx(
-            tileLeftPx = 10f, tileTopPx = 350f, tileWidthPx = 140f, tileHeightPx = 140f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = 0f,
-        )
-        assertTrue("Straddling tile should have negative inset, got $cutInset", cutInset < 0f)
-        assertEquals(0f, computeFeatheredTileAlpha(cutInset, feather), 0.0001f)
-
-        // Horizontal-only 渐隐: a center tile straddling safeTop stays fully visible (alpha = 1.0f)
-        val topStraddleHorizontalInset = computeTileMinInsetPx(
-            tileLeftPx = 600f, tileTopPx = 20f, tileWidthPx = 220f, tileHeightPx = 180f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = 0f, horizontalOnly = true,
-        )
-        assertTrue("Top-straddling center tile must stay uncut in horizontal-only mode ($topStraddleHorizontalInset)", topStraddleHorizontalInset >= feather)
-        assertEquals(1f, computeFeatheredTileAlpha(topStraddleHorizontalInset, feather), 0.0001f)
-
-        // Tilted -4° tile close to top safe edge gets culled ONLY when horizontalOnly = false
-        val tiltedInset = computeTileMinInsetPx(
-            tileLeftPx = 1500f, tileTopPx = 80f, tileWidthPx = 180f, tileHeightPx = 140f,
-            safeLeftPx = safeL, safeTopPx = safeT, safeRightPx = safeR, safeBottomPx = safeB,
-            pivotXPx = 880f, pivotYPx = 510f, tiltDeg = -4f, horizontalOnly = false,
-        )
-        assertTrue("Rotated -4 deg top-right corner should cross safeTop ($tiltedInset)", tiltedInset < 0f)
-    }
-
-    @Test
-    fun extremeHorizontalPanIndicesRemainValid() {
-        for (col in listOf(-50_000, -1000, -50, 0, 50, 1000, 50_000)) {
-            val tpl = selectBlockTemplateIndex(col, 0, 4)
-            assertTrue("template index $tpl invalid for col=$col", tpl in 0 until 4)
-            val idx = mapToroidalItemIndex(col, 0, 5, 29)
-            assertTrue("item index $idx invalid for col=$col", idx in 0 until 29)
-        }
-    }
-
-    @Test
     fun playbackOrderModeCyclesThroughAllThreeStates() {
         assertEquals(PlaybackOrderMode.SHUFFLE, PlaybackOrderMode.SEQUENTIAL.next())
         assertEquals(PlaybackOrderMode.REPEAT_ONE, PlaybackOrderMode.SHUFFLE.next())
         assertEquals(PlaybackOrderMode.SEQUENTIAL, PlaybackOrderMode.REPEAT_ONE.next())
-    }
-
-    @Test
-    fun radialConvexDomePeaksAtCenterTapersMonotonicallyAndNeverGoesNegative() {
-        val cx = 880f
-        val cy = 510f
-        val rx = 1760f * 0.42f
-        val ry = 852f * 0.52f
-
-        val centerZ = computeRadialConvexDomeZ(cx, cy, cx, cy, rx, ry)
-        assertEquals(68f, centerZ, 0.01f)
-
-        val midZ = computeRadialConvexDomeZ(1100f, cy, cx, cy, rx, ry)
-        assertTrue("midZ ($midZ) should be strictly between 0 and 68", midZ > 0f && midZ < 68f)
-
-        val outerZ = computeRadialConvexDomeZ(1700f, cy, cx, cy, rx, ry)
-        assertTrue("outerZ ($outerZ) should be >= 0 and < midZ ($midZ)", outerZ >= 0f && outerZ < midZ)
-
-        val farZ = computeRadialConvexDomeZ(-5000f, cy, cx, cy, rx, ry)
-        assertEquals("far off-screen tile must settle to 0f", 0f, farZ, 0.0001f)
-
-        // Symmetry across ±dx and ±dy for 0° home wall
-        assertEquals(
-            computeRadialConvexDomeZ(cx + 220f, cy, cx, cy, rx, ry),
-            computeRadialConvexDomeZ(cx - 220f, cy, cx, cy, rx, ry),
-            0.0001f,
-        )
-        assertEquals(
-            computeRadialConvexDomeZ(cx, cy + 160f, cx, cy, rx, ry),
-            computeRadialConvexDomeZ(cx, cy - 160f, cx, cy, rx, ry),
-            0.0001f,
-        )
-
-        // Rotated -4° pivot center remains at full peak 68f
-        val tiltedCenterZ = computeRadialConvexDomeZ(cx, cy, cx, cy, rx, ry, pivotXPx = cx, pivotYPx = cy, tiltDeg = -4f)
-        assertEquals(68f, tiltedCenterZ, 0.01f)
     }
 
     @Test
@@ -376,63 +195,6 @@ class BravaisInfiniteLatticeTest {
     }
 
     @Test
-    fun collectionSpineAlwaysOnVerticalFadeFadesTopAndBottomSmoothly() {
-        val visTop = 444f
-        val visBottom = 1448f
-        val topFade = 116f
-        val bottomFade = 128f
-
-        assertEquals(0f, computeCollectionSpineVerticalAlpha(400f, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        assertEquals(0f, computeCollectionSpineVerticalAlpha(visTop, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        val topMid = computeCollectionSpineVerticalAlpha(visTop + topFade * 0.5f, visTop, visBottom, topFade, bottomFade)
-        assertEquals(0.5f, topMid, 0.01f)
-        assertEquals(1f, computeCollectionSpineVerticalAlpha(visTop + topFade, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        assertEquals(1f, computeCollectionSpineVerticalAlpha(900f, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        assertEquals(1f, computeCollectionSpineVerticalAlpha(visBottom - bottomFade, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        val bottomMid = computeCollectionSpineVerticalAlpha(visBottom - bottomFade * 0.5f, visTop, visBottom, topFade, bottomFade)
-        assertEquals(0.5f, bottomMid, 0.01f)
-        assertEquals(0f, computeCollectionSpineVerticalAlpha(visBottom, visTop, visBottom, topFade, bottomFade), 0.0001f)
-        assertEquals(0f, computeCollectionSpineVerticalAlpha(1600f, visTop, visBottom, topFade, bottomFade), 0.0001f)
-    }
-
-    @Test
-    fun bravaisShapePoolPreservesIdsAndBoundsCapacityAcross120PanSteps() {
-        val pool = BravaisShapePool()
-        val shapes = intArrayOf((2 shl 8) or 2, (3 shl 8) or 2, (4 shl 8) or 3, (6 shl 8) or 4)
-        var prevAssign = emptyMap<Long, Pair<Int, Int>>()
-
-        for (step in 0 until 120) {
-            val baseCol = step / 4
-            val candidates = mutableListOf<VisibleTileCandidate>()
-            for (r in 0 until 2) {
-                for (c in baseCol until baseCol + 3) {
-                    for (slot in 0 until 7) {
-                        val uid = (c.toLong() shl 20) or (r.toLong() shl 8) or slot.toLong()
-                        val sk = shapes[(c + r + slot) % shapes.size]
-                        candidates.add(VisibleTileCandidate(uid, sk, c, r, slot))
-                    }
-                }
-            }
-            val ids = pool.assign(candidates)
-            assertEquals(candidates.size, ids.size)
-
-            val usedKeys = mutableSetOf<Pair<Int, Int>>()
-            val nextAssign = mutableMapOf<Long, Pair<Int, Int>>()
-            for (i in candidates.indices) {
-                val cand = candidates[i]
-                val key = cand.shapeKey to ids[i]
-                assertTrue("Duplicate pool key $key at step=$step", usedKeys.add(key))
-                prevAssign[cand.cellUid]?.let { prevKey ->
-                    assertEquals("Surviving cell ${cand.cellUid} changed pool key at step=$step", prevKey, key)
-                }
-                nextAssign[cand.cellUid] = key
-            }
-            prevAssign = nextAssign
-            assertTrue("Pool capacity grew unbounded: ${pool.totalCapacity()}", pool.totalCapacity() <= 64)
-        }
-    }
-
-    @Test
     fun tileBakeCacheKeyDistinguishesItemSizeHighlightAndCover() {
         val base = BravaisTileBakeSpec(
             itemId = "item-1",
@@ -478,26 +240,6 @@ class BravaisInfiniteLatticeTest {
         val edge = resolveEdgeFadeMode(needsMask = true, isCompletelyOut = false)
         assertEquals(true, edge.useOffscreenDstIn)
         assertEquals(1f, edge.layerAlpha, 0.0001f)
-    }
-
-    @Test
-    fun bravaisShapePoolStaysBoundedAcrossTwenty148dpPanSteps() {
-        val pool = BravaisShapePool()
-        val shapes = intArrayOf((2 shl 8) or 2, (3 shl 8) or 2, (4 shl 8) or 3, (6 shl 8) or 4)
-        for (step in 0 until 20) {
-            val panColShift = (step * 148) / 888
-            val candidates = mutableListOf<VisibleTileCandidate>()
-            for (r in 0 until 2) {
-                for (c in panColShift until panColShift + 3) {
-                    for (slot in 0 until 8) {
-                        val uid = (c.toLong() shl 20) or (r.toLong() shl 8) or slot.toLong()
-                        candidates.add(VisibleTileCandidate(uid, shapes[(c + r + slot) % shapes.size], c, r, slot))
-                    }
-                }
-            }
-            pool.assign(candidates)
-            assertTrue("Expected active pool < 64, got ${pool.activeCount()}", pool.activeCount() < 64)
-        }
     }
 
     @Test
@@ -714,47 +456,6 @@ class BravaisInfiniteLatticeTest {
         val expectedBotMid = (698f - 21f - tallSpan.minScreenY) / range
         assertTrue("Expected top smoothstep midpoint stop $expectedTopMid", stops.any { kotlin.math.abs(it - expectedTopMid) < 0.0006f })
         assertTrue("Expected bottom smoothstep midpoint stop $expectedBotMid", stops.any { kotlin.math.abs(it - expectedBotMid) < 0.0006f })
-    }
-
-    @Test
-    fun radialDarkRippleEntrancePropagatesCenterToEdgeAndSettlesCleanly() {
-        // Before start (t = 0): all tiles invisible at z = 0
-        for (r in listOf(0f, 0.45f, 1.0f)) {
-            val u0 = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileRippleLocalU(0f, r)
-            assertEquals(0f, u0, 0.0001f)
-            assertEquals(0f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileAlpha(u0), 0.0001f)
-            assertEquals(0f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileZOffsetPx(u0, 60f, 36f), 0.0001f)
-        }
-
-        // Mid-wave (t = 0.35): center tile (r = 0) is well ahead of mid ring (r = 0.5), while outer edge (r = 1.0) hasn't started yet
-        val uCenter = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileRippleLocalU(0.35f, 0f)
-        val uMid = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileRippleLocalU(0.35f, 0.5f)
-        val uOuter = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileRippleLocalU(0.35f, 1.0f)
-        assertTrue("Center should lead mid ring ($uCenter vs $uMid)", uCenter > uMid && uMid > 0f)
-        assertEquals(0f, uOuter, 0.0001f)
-
-        // Darkness veil monotonically lifts from dark (0.90) to clear (0.0)
-        val veilEarly = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileDarknessVeil(0.20f)
-        val veilMid = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileDarknessVeil(0.55f)
-        val veilDone = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileDarknessVeil(1.0f)
-        assertTrue("Darkness veil should lift smoothly ($veilEarly -> $veilMid -> $veilDone)", veilEarly > veilMid && veilMid > veilDone)
-        assertEquals(0f, veilDone, 0.0001f)
-
-        // 3D wave crest rises above resting plane mid-wave and stays strictly >= 0
-        val restingZ = 50f
-        val crestPeakZ = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileZOffsetPx(0.55f, restingZ, 36f)
-        assertTrue("Expected wave crest overshoot above resting Z ($crestPeakZ > $restingZ)", crestPeakZ > restingZ)
-
-        // At completion (t = 1.0): even extreme corner tiles (r = 1.25) are 100% settled with zero residual veil/sheen
-        for (r in listOf(0f, 0.5f, 1.0f, 1.25f)) {
-            val u1 = com.example.foliaspatial.p7f3a9c12.ui.spatial.computeTileRippleLocalU(1f, r)
-            assertEquals(1f, u1, 0.0001f)
-            assertEquals(1f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileAlpha(u1), 0.0001f)
-            assertEquals(1f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileScale(u1), 0.0001f)
-            assertEquals(0f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileDarknessVeil(u1), 0.0001f)
-            assertEquals(0f, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileCrestSheen(u1), 0.0001f)
-            assertEquals(restingZ, com.example.foliaspatial.p7f3a9c12.ui.spatial.computeRippleTileZOffsetPx(u1, restingZ, 56f), 0.0001f)
-        }
     }
 
     @Test

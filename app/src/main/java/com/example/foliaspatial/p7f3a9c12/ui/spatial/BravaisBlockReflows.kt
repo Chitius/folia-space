@@ -5,8 +5,10 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -36,6 +38,91 @@ internal const val WALL_REFLOW_CONTROLS_RISE_DP = 12f
 internal const val WALL_REFLOW_DWELL_MS = 480L
 internal const val WALL_REFLOW_HOVER_EXIT_GRACE_MS = 180L
 internal const val WALL_REFLOW_EXIT_HYSTERESIS_MS = 240L
+
+// Experimental 6×6 top-left-first magnetic 3D peel-up & reverse collapse constants.
+// Hinged near the bottom-right corner (0.92, 0.92) so the bottom-right NEVER shrinks inward
+// behind the wall plane while the top-left corner lifts cleanly forward toward the viewer first!
+internal const val BRAVAIS_MAGNETIC_LIFT_Z_DP = 22f
+internal const val BRAVAIS_MAGNETIC_PEEL_MAX_TILT_DEG = 3.8f
+internal const val BRAVAIS_MAGNETIC_COLLAPSE_MAX_TILT_DEG = 3.0f
+internal const val BRAVAIS_MAGNETIC_PEEL_DURATION_MS = 450f
+internal const val BRAVAIS_MAGNETIC_PEEL_PIVOT_X = 0.92f
+internal const val BRAVAIS_MAGNETIC_PEEL_PIVOT_Y = 0.92f
+
+/**
+ * Per-frame 3D magnetic peel pose for the single lifted `6×6` focus poster.
+ *
+ * Android `android.graphics.Camera` conventions:
+ * - Negative [rotationXDeg] brings the TOP edge closer toward the viewer.
+ * - Positive [rotationYDeg] brings the LEFT edge closer toward the viewer.
+ * Hinged near the bottom-right corner ([pivotX] = 0.92, [pivotY] = 0.92), the bottom-right stays
+ * rock-steady at its live reflow coordinate (zero inward shrinking!) while the top-left corner
+ * peels cleanly forward onto the near stereo plane first, followed smoothly by the rest of the card.
+ */
+internal data class BravaisMagneticPeelPose(
+    val zLiftDp: Float,
+    val rotationXDeg: Float,
+    val rotationYDeg: Float,
+    val peelFactor: Float,
+    val shadowFactor: Float,
+    val pivotX: Float = BRAVAIS_MAGNETIC_PEEL_PIVOT_X,
+    val pivotY: Float = BRAVAIS_MAGNETIC_PEEL_PIVOT_Y,
+)
+
+private fun magneticSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Deterministic pure-JVM evaluator for the `6×6` top-left corner magnetic 3D lift & reverse collapse.
+ * Zero allocations; smooth even on mid-flight interruption via [startLiftRatio].
+ */
+internal fun computeExpandedMagneticPeelPose(
+    elapsedMs: Float,
+    isCollapsing: Boolean,
+    startLiftRatio: Float = if (isCollapsing) 1f else 0f,
+): BravaisMagneticPeelPose {
+    val safeElapsed = elapsedMs.coerceAtLeast(0f)
+    val startLift = startLiftRatio.coerceIn(0f, 1f)
+    val spring = sampleWallReflowCurve(safeElapsed)
+    val tPeel = (safeElapsed / BRAVAIS_MAGNETIC_PEEL_DURATION_MS).coerceIn(0f, 1f)
+
+    return if (!isCollapsing) {
+        val liftProgress = magneticSmoothstep(0.0f, 0.86f, spring)
+        val liftRatio = (startLift + (1f - startLift) * liftProgress).coerceIn(0f, 1f)
+        val travelScale = (1f - startLift).coerceIn(0.25f, 1f)
+        val peelEnv = if (tPeel <= 0f || tPeel >= 1f) {
+            0f
+        } else {
+            val uAttack = tPeel.toDouble().pow(0.62)
+            sin(PI * uAttack).toFloat().coerceIn(0f, 1f) * travelScale
+        }
+        BravaisMagneticPeelPose(
+            zLiftDp = BRAVAIS_MAGNETIC_LIFT_Z_DP * liftRatio,
+            rotationXDeg = -BRAVAIS_MAGNETIC_PEEL_MAX_TILT_DEG * peelEnv,
+            rotationYDeg = BRAVAIS_MAGNETIC_PEEL_MAX_TILT_DEG * peelEnv,
+            peelFactor = peelEnv,
+            shadowFactor = liftRatio,
+        )
+    } else {
+        val dropProgress = magneticSmoothstep(0.06f, 0.96f, spring)
+        val liftRatio = (startLift * (1f - dropProgress)).coerceIn(0f, 1f)
+        val peelEnv = if (tPeel <= 0f || tPeel >= 1f || startLift <= 0.001f) {
+            0f
+        } else {
+            val uRelease = tPeel.toDouble().pow(0.76)
+            sin(PI * uRelease).toFloat().coerceIn(0f, 1f) * startLift
+        }
+        BravaisMagneticPeelPose(
+            zLiftDp = BRAVAIS_MAGNETIC_LIFT_Z_DP * liftRatio,
+            rotationXDeg = -BRAVAIS_MAGNETIC_COLLAPSE_MAX_TILT_DEG * peelEnv,
+            rotationYDeg = BRAVAIS_MAGNETIC_COLLAPSE_MAX_TILT_DEG * peelEnv,
+            peelFactor = peelEnv,
+            shadowFactor = liftRatio,
+        )
+    }
+}
 
 internal data class BravaisCellSlot(
     val x: Int,
@@ -517,6 +604,9 @@ internal class ReflowBlockChannel {
     var blockRow: Int = 0
     var orientation: Int = 0
     var targetExpandedSlot: Int = -1 // -1 = collapsing back to rest, 0..11 = expanded slot
+    var lastExpandedSlot: Int = -1
+    var lastExpandedItemIndex: Int = -1
+    var peelStartLiftRatio: Float = 0f
     var startMs: Long = 0L
 
     val fromX = FloatArray(BRAVAIS_SLOTS_PER_BLOCK)
@@ -548,6 +638,24 @@ internal class ReflowBlockChannel {
         out4[1] = fromY[slotIndex] + (toY[slotIndex] - fromY[slotIndex]) * p
         out4[2] = fromCols[slotIndex] + (toCols[slotIndex] - fromCols[slotIndex]) * p
         out4[3] = fromRows[slotIndex] + (toRows[slotIndex] - fromRows[slotIndex]) * p
+    }
+
+    fun sampleMagneticPose(nowMs: Long): BravaisMagneticPeelPose {
+        if (!active || (targetExpandedSlot < 0 && lastExpandedSlot < 0)) {
+            return BravaisMagneticPeelPose(
+                zLiftDp = 0f,
+                rotationXDeg = 0f,
+                rotationYDeg = 0f,
+                peelFactor = 0f,
+                shadowFactor = 0f,
+            )
+        }
+        val elapsed = (nowMs - startMs).coerceAtLeast(0L).toFloat()
+        return computeExpandedMagneticPeelPose(
+            elapsedMs = elapsed,
+            isCollapsing = targetExpandedSlot < 0,
+            startLiftRatio = peelStartLiftRatio,
+        )
     }
 
     internal fun snapshotCurrentIntoFrom(nowMs: Long) {
@@ -587,6 +695,9 @@ internal class ReflowBlockChannel {
         blockRow = other.blockRow
         orientation = other.orientation
         targetExpandedSlot = -1
+        lastExpandedSlot = if (other.targetExpandedSlot >= 0) other.targetExpandedSlot else other.lastExpandedSlot
+        lastExpandedItemIndex = other.lastExpandedItemIndex
+        peelStartLiftRatio = (other.sampleMagneticPose(nowMs).zLiftDp / BRAVAIS_MAGNETIC_LIFT_Z_DP).coerceIn(0f, 1f)
         startMs = nowMs
         val rest = ORIENTED_BASE_TEMPLATES[orientation]
         for (i in 0 until BRAVAIS_SLOTS_PER_BLOCK) {
@@ -619,6 +730,9 @@ internal class ReflowBlockChannel {
     internal fun clear() {
         active = false
         targetExpandedSlot = -1
+        lastExpandedSlot = -1
+        lastExpandedItemIndex = -1
+        peelStartLiftRatio = 0f
     }
 }
 
@@ -639,7 +753,18 @@ internal class BravaisBlockReflowController {
     val isAnimatingState: MutableState<Boolean> = mutableStateOf(false)
     val expandedBlockState: MutableState<ExpandedReflowTarget?> = mutableStateOf(null)
 
+    /**
+     * Tracks the single hero card across BOTH expand/settled AND reverse-collapse flight so
+     * [BravaisExpandedMagneticCardLayer] remains smoothly mounted until landing flush on the wall.
+     */
+    val activeMagneticCardState: MutableState<ExpandedReflowTarget?> = mutableStateOf(null)
+
     private val scratchSwap = ReflowBlockChannel()
+
+    fun samplePrimaryMagneticLiftDp(nowMs: Long): Float {
+        if (!primary.active) return 0f
+        return primary.sampleMagneticPose(nowMs).zLiftDp
+    }
 
     fun hasAnyReflowBlock(): Boolean = primary.active || retiring.active
 
@@ -686,14 +811,27 @@ internal class BravaisBlockReflowController {
                     return
                 }
                 // Same block: interrupt live mid-flight rects smoothly with zero jump.
+                val liveLiftRatio = if (primary.lastExpandedSlot == slotIndex) {
+                    (primary.sampleMagneticPose(nowMs).zLiftDp / BRAVAIS_MAGNETIC_LIFT_Z_DP).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 primary.snapshotCurrentIntoFrom(nowMs)
                 primary.loadTo(targetLayout)
                 primary.targetExpandedSlot = slotIndex
+                primary.lastExpandedSlot = slotIndex
+                primary.lastExpandedItemIndex = itemIndex
+                primary.peelStartLiftRatio = liveLiftRatio
                 primary.startMs = nowMs
             }
 
             retiring.active && retiring.blockCol == blockCol && retiring.blockRow == blockRow -> {
                 // Re-expanding the block currently collapsing in `retiring`: swap seamlessly!
+                val retiringLift = if (retiring.lastExpandedSlot == slotIndex) {
+                    (retiring.sampleMagneticPose(nowMs).zLiftDp / BRAVAIS_MAGNETIC_LIFT_Z_DP).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
                 retiring.copyLiveInto(scratchSwap, nowMs)
                 if (primary.active) {
                     retiring.copyCurrentAsCollapsingFrom(primary, nowMs)
@@ -705,6 +843,9 @@ internal class BravaisBlockReflowController {
                 primary.blockRow = blockRow
                 primary.orientation = orientation
                 primary.targetExpandedSlot = slotIndex
+                primary.lastExpandedSlot = slotIndex
+                primary.lastExpandedItemIndex = itemIndex
+                primary.peelStartLiftRatio = retiringLift
                 primary.startMs = nowMs
                 for (i in 0 until BRAVAIS_SLOTS_PER_BLOCK) {
                     primary.fromX[i] = scratchSwap.fromX[i]
@@ -725,13 +866,16 @@ internal class BravaisBlockReflowController {
                 primary.blockRow = blockRow
                 primary.orientation = orientation
                 primary.targetExpandedSlot = slotIndex
+                primary.lastExpandedSlot = slotIndex
+                primary.lastExpandedItemIndex = itemIndex
+                primary.peelStartLiftRatio = 0f
                 primary.startMs = nowMs
                 primary.loadFrom(ORIENTED_BASE_TEMPLATES[orientation])
                 primary.loadTo(targetLayout)
             }
         }
 
-        expandedBlockState.value = ExpandedReflowTarget(
+        val targetInfo = ExpandedReflowTarget(
             blockCol = blockCol,
             blockRow = blockRow,
             slotIndex = slotIndex,
@@ -739,6 +883,8 @@ internal class BravaisBlockReflowController {
             orientation = orientation,
             expandedSinceMs = nowMs,
         )
+        expandedBlockState.value = targetInfo
+        activeMagneticCardState.value = targetInfo
         frameTickMsState.longValue = nowMs
         isAnimatingState.value = true
     }
@@ -749,9 +895,13 @@ internal class BravaisBlockReflowController {
      */
     fun collapse(nowMs: Long) {
         if (primary.active && primary.targetExpandedSlot >= 0) {
+            val liveLiftRatio = (primary.sampleMagneticPose(nowMs).zLiftDp / BRAVAIS_MAGNETIC_LIFT_Z_DP).coerceIn(0f, 1f)
+            val prevSlot = primary.targetExpandedSlot
             primary.snapshotCurrentIntoFrom(nowMs)
             primary.loadTo(ORIENTED_BASE_TEMPLATES[primary.orientation])
             primary.targetExpandedSlot = -1
+            primary.lastExpandedSlot = prevSlot
+            primary.peelStartLiftRatio = liveLiftRatio
             primary.startMs = nowMs
             frameTickMsState.longValue = nowMs
             isAnimatingState.value = true
@@ -770,6 +920,9 @@ internal class BravaisBlockReflowController {
         if (expandedBlockState.value != null) {
             expandedBlockState.value = null
         }
+        if (activeMagneticCardState.value != null) {
+            activeMagneticCardState.value = null
+        }
         isAnimatingState.value = false
     }
 
@@ -784,6 +937,9 @@ internal class BravaisBlockReflowController {
         }
         if (primary.active && primary.isFlightComplete(nowMs) && primary.targetExpandedSlot < 0) {
             primary.clear()
+            if (activeMagneticCardState.value != null) {
+                activeMagneticCardState.value = null
+            }
         }
         val stillInFlight =
             (primary.active && !primary.isFlightComplete(nowMs)) ||

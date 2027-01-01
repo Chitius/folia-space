@@ -223,4 +223,50 @@ class FoliumMarketplaceTest {
         assertFalse(cfg.isSpatialSplitEffective(hasActiveModViz = true, activeModVizAllowsHostBg = true, hasActiveModBg = true))
         assertFalse(cfg.isSpatialSplitEffective(hasActiveModViz = false, activeModVizAllowsHostBg = true, hasActiveModBg = true))
     }
+
+    @Test
+    fun parseCatalogJson_parsesOptionalFoliaSpaceAndRanksPicoOptimizedFirst() {
+        val catalog = """
+            {
+              "mods": [
+                {
+                  "id": "alpha-desktop-viz",
+                  "name": "Alpha Viz",
+                  "version": "1.0.0",
+                  "origin": "official",
+                  "category": "visualizer",
+                  "hasMain": false,
+                  "hasClient": true
+                },
+                {
+                  "id": "zeta-pico-viz",
+                  "name": "Zeta Spatial",
+                  "version": "1.0.0",
+                  "origin": "community",
+                  "category": "visualizer",
+                  "hasMain": false,
+                  "hasClient": true,
+                  "foliaSpace": {
+                    "specVersion": 1,
+                    "picoOptimized": true,
+                    "spatialMode": "transparent-layer",
+                    "companionSupported": true,
+                    "maxDpr": 1.35
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = FoliumMarketplaceClient.parseCatalogJson(catalog).getOrThrow()
+        assertEquals(2, parsed.size)
+        // PICO-optimized compatible community mod surfaces ahead of regular compatible mods
+        assertEquals("zeta-pico-viz", parsed[0].id)
+        assertTrue(parsed[0].foliaSpace?.picoOptimized == true)
+        assertEquals(
+            com.example.foliaspatial.p7f3a9c12.model.FoliumSpatialMode.TRANSPARENT_LAYER,
+            parsed[0].foliaSpace?.spatialMode,
+        )
+        assertEquals(null, parsed[1].foliaSpace)
+    }
 }

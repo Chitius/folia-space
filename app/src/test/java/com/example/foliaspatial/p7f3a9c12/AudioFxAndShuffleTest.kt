@@ -1,11 +1,21 @@
 package com.example.foliaspatial.p7f3a9c12
 
 import com.example.foliaspatial.p7f3a9c12.audio.SpatialAudioFxController
+import com.example.foliaspatial.p7f3a9c12.model.AudioEffectChainParams
+import com.example.foliaspatial.p7f3a9c12.model.AudioEffectParamId
+import com.example.foliaspatial.p7f3a9c12.model.AudioEqPreset
+import com.example.foliaspatial.p7f3a9c12.model.AudioStreamSpec
+import com.example.foliaspatial.p7f3a9c12.model.EQ_BAND_FREQUENCIES_HZ
+import com.example.foliaspatial.p7f3a9c12.model.EQ_BAND_LABELS
+import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
+import com.example.foliaspatial.p7f3a9c12.model.OnlineAudioQuality
 import com.example.foliaspatial.p7f3a9c12.player.ShuffleRoundPlanner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.random.Random
 
 class AudioFxAndShuffleTest {
@@ -186,5 +196,98 @@ class AudioFxAndShuffleTest {
             assertNotEquals("Same-track repeat in standard shuffle at step $it", current, next)
             current = next
         }
+    }
+
+    @Test
+    fun desktopAudioEqPresetsAndLogarithmicParamsMatchUpstreamSpec() {
+        assertEquals(10, EQ_BAND_FREQUENCIES_HZ.size)
+        assertEquals(10, EQ_BAND_LABELS.size)
+        assertEquals(8, AudioEqPreset.entries.size)
+        AudioEqPreset.entries.forEach { preset ->
+            assertEquals("Preset ${preset.id} must have 10 EQ bands", 10, preset.bandGainsDb.size)
+        }
+
+        // Verify exact upstream Lo-Fi & Radio presets
+        assertEquals(listOf(-4f, -2f, 0f, 2f, 3f, 2f, 0f, -3f, -7f, -10f), AudioEqPreset.LOFI.bandGainsDb)
+        assertEquals(90f, AudioEqPreset.LOFI.effects.highpassHz, 0.01f)
+        assertEquals(6000f, AudioEqPreset.LOFI.effects.lowpassHz, 0.01f)
+        assertEquals(0.45f, AudioEqPreset.LOFI.effects.crush, 0.001f)
+        assertEquals(0.22f, AudioEqPreset.LOFI.effects.noise, 0.001f)
+        assertEquals(0.32f, AudioEqPreset.LOFI.effects.wow, 0.001f)
+
+        // Legacy V0.1.0 preset IDs migrate cleanly without throwing
+        assertEquals(AudioEqPreset.CUSTOM_1, AudioEqPreset.fromId("pop"))
+        assertEquals(AudioEqPreset.CUSTOM_1, AudioEqPreset.fromId("custom"))
+        assertEquals(AudioEqPreset.FLAT, AudioEqPreset.fromId("unknown_legacy"))
+
+        // Logarithmic scale round-trip & formatting
+        assertEquals("20 Hz", AudioEffectParamId.HIGHPASS.formatValue(20f))
+        assertEquals("2.0 kHz", AudioEffectParamId.HIGHPASS.formatValue(2000f))
+        assertEquals("20.0 kHz", AudioEffectParamId.LOWPASS.formatValue(20000f))
+        assertEquals("100%", AudioEffectParamId.WIDTH.formatValue(1f))
+        assertEquals("130%", AudioEffectParamId.WIDTH.formatValue(1.3f))
+
+        val hpMid = AudioEffectParamId.HIGHPASS.fractionToValue(0.5f)
+        assertTrue("Log midpoint of 20..2000Hz should be near 200Hz, got $hpMid", abs(hpMid - 200f) <= 5f)
+        assertEquals(0.5f, AudioEffectParamId.HIGHPASS.valueToFraction(hpMid), 0.02f)
+
+        // Analytical Butterworth Post-EQ response: Radio cuts lows & highs while keeping 1kHz strong
+        val radioFx = AudioEqPreset.RADIO.effects
+        val radioLow = SpatialAudioFxController.computePostEqFilterGainDb(31f, radioFx)
+        val radioMid = SpatialAudioFxController.computePostEqFilterGainDb(1000f, radioFx)
+        val radioHigh = SpatialAudioFxController.computePostEqFilterGainDb(16000f, radioFx)
+        assertTrue("Radio highpass should sharply attenuate 31Hz (got $radioLow)", radioLow < -20f)
+        assertTrue("Radio lowpass should sharply attenuate 16kHz (got $radioHigh)", radioHigh < -18f)
+        assertTrue("Radio should preserve 1kHz midrange above -4dB (got $radioMid)", radioMid > -4f)
+
+        // Neutral effects produce exact 0 dB Post-EQ response across spectrum
+        for (freq in listOf(31f, 250f, 1000f, 8000f, 16000f)) {
+            assertEquals(0f, SpatialAudioFxController.computePostEqFilterGainDb(freq, AudioEffectChainParams.NEUTRAL), 0.001f)
+        }
+    }
+
+    @Test
+    fun audioStreamSpecResolvesLocalFlacAndOnlineStreamsAccurately() {
+        val hiResFlac = AudioStreamSpec.resolveFromMetadata(
+            mimeType = "audio/flac",
+            pathOrUrl = "/sdcard/Music/FoliaSpace/master.flac",
+            sourceType = MusicSourceType.LOCAL_DEVICE,
+            requestedQuality = OnlineAudioQuality.EXHIGH,
+            sampleRateHz = 96_000,
+            bitrateKbps = 2850,
+            channelCount = 2,
+            bitDepth = 24,
+        )
+        assertEquals("FLAC", hiResFlac.codecLabel)
+        assertEquals("Hi-Res 无损", hiResFlac.tierLabel)
+        assertTrue(hiResFlac.isLossless)
+        assertEquals("96 kHz", hiResFlac.formattedSampleRate())
+        assertEquals("2850 kbps", hiResFlac.formattedBitrate())
+        assertEquals("立体声", hiResFlac.formattedChannels())
+        assertEquals("FLAC · 96 kHz · 24-bit · 2850 kbps · 立体声", hiResFlac.compactSummaryLine())
+
+        val qq320 = AudioStreamSpec.resolveFromMetadata(
+            mimeType = "audio/mpeg",
+            pathOrUrl = "https://stream.qqmusic.qq.com/M800001abc.mp3?vkey=123",
+            sourceType = MusicSourceType.QQ_MUSIC,
+            requestedQuality = OnlineAudioQuality.EXHIGH,
+            sampleRateHz = 44_100,
+            channelCount = 2,
+        )
+        assertEquals("MP3", qq320.codecLabel)
+        assertEquals("极高音质", qq320.tierLabel)
+        assertFalse(qq320.isLossless)
+        assertEquals(320, qq320.bitrateKbps)
+        assertEquals("44.1 kHz", qq320.formattedSampleRate())
+
+        val trial = AudioStreamSpec.resolveFromMetadata(
+            mimeType = "audio/mpeg",
+            pathOrUrl = "https://example.com/preview.mp3",
+            sourceType = MusicSourceType.KUGOU_MUSIC,
+            requestedQuality = OnlineAudioQuality.LOSSLESS,
+            isTrialPreview = true,
+        )
+        assertEquals("试听片段", trial.tierLabel)
+        assertTrue(trial.isTrialPreview)
     }
 }

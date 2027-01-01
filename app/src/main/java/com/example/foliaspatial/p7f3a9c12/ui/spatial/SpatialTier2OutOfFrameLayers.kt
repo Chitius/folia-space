@@ -4,23 +4,17 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -30,21 +24,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.foliaspatial.p7f3a9c12.model.FoliaStageSceneMode
 import com.example.foliaspatial.p7f3a9c12.model.PlaybackTelemetry
-import com.pico.spatial.ui.design.PicoTheme
-import com.pico.spatial.ui.design.Text
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.flow.StateFlow
 
@@ -90,93 +76,6 @@ private fun rememberTier2Strokes(): Tier2StrokeSet {
     return remember(density) { Tier2StrokeSet(density) }
 }
 
-/**
- * Deterministic 2D integer hash in `[0f, 1f]` matching `SpatialStageDepthLayers.fluidHash21`.
- */
-private fun tier2Hash21(ix: Int, iy: Int): Float {
-    var h = ix * 374761393 + iy * 668265263
-    h = (h xor (h ushr 13)) * 1274126177
-    h = h xor (h ushr 16)
-    return (h and 0x7FFFFFFF) / 2147483647f
-}
-
-/**
- * Continuous frame-integrated phase clock (`withFrameNanos`) read exclusively inside [DrawScope]
- * for zero-recomposition 60/90 Hz animation.
- */
-@Composable
-private fun rememberTier2PhaseState(
-    speed: Float = 0.55f,
-    isPlaying: Boolean = true,
-    pausedSpeedMultiplier: Float = 0.18f,
-): State<Float> {
-    val phaseState = remember { mutableFloatStateOf(0f) }
-    val latestPlaying by rememberUpdatedState(isPlaying)
-    val latestPausedMul by rememberUpdatedState(pausedSpeedMultiplier)
-    LaunchedEffect(speed) {
-        var lastNanos = 0L
-        var playMul = if (latestPlaying) 1f else latestPausedMul
-        while (true) {
-            withFrameNanos { nanos ->
-                if (lastNanos != 0L) {
-                    val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    val targetMul = if (latestPlaying) 1f else latestPausedMul
-                    playMul += (targetMul - playMul) * (1f - kotlin.math.exp(-dt / 0.26f))
-                    var next = phaseState.floatValue + dt * speed * playMul
-                    if (next > 10_000f) next -= 10_000f
-                    phaseState.floatValue = next
-                }
-                lastNanos = nanos
-            }
-        }
-    }
-    return phaseState
-}
-
-/**
- * Measures the downstream elevated `SpaceRenderNode` (`midZMod`) at exact unbounded `[width, height]`
- * and places it at `[offsetX, offsetY]` relative to the Plane 0 stage top-left corner `(0, 0)`,
- * preventing `BoxWithConstraints` incoming constraints from clamping out-of-frame bleed geometry.
- */
-internal fun Modifier.outOfFrameStageHost(
-    offsetX: Dp,
-    offsetY: Dp,
-    width: Dp,
-    height: Dp,
-): Modifier = this.layout { measurable, constraints ->
-    val wPx = width.roundToPx().coerceAtLeast(1)
-    val hPx = height.roundToPx().coerceAtLeast(1)
-    val xPx = offsetX.roundToPx()
-    val yPx = offsetY.roundToPx()
-    val placeable = measurable.measure(Constraints.fixed(wPx, hPx))
-    val reportedW = constraints.maxWidth.coerceAtLeast(1)
-    val reportedH = constraints.maxHeight.coerceAtLeast(1)
-    layout(reportedW, reportedH) {
-        placeable.place(xPx, yPx)
-    }
-}
-
-private fun DrawScope.drawFourPointEditorialStar(
-    reusablePath: Path,
-    centerX: Float,
-    centerY: Float,
-    radius: Float,
-    color: Color,
-) {
-    val inner = radius * 0.24f
-    reusablePath.reset()
-    reusablePath.moveTo(centerX, centerY - radius)
-    reusablePath.lineTo(centerX + inner, centerY - inner)
-    reusablePath.lineTo(centerX + radius, centerY)
-    reusablePath.lineTo(centerX + inner, centerY + inner)
-    reusablePath.lineTo(centerX, centerY + radius)
-    reusablePath.lineTo(centerX - inner, centerY + inner)
-    reusablePath.lineTo(centerX - radius, centerY)
-    reusablePath.lineTo(centerX - inner, centerY - inner)
-    reusablePath.close()
-    drawPath(path = reusablePath, color = color)
-}
-
 private fun DrawScope.drawDiamondPin(
     reusablePath: Path,
     centerX: Float,
@@ -203,6 +102,7 @@ internal fun FumeOutOfFrameCropMarksLayer(
     midZMod: Modifier,
     rightOutOfFrameAllowed: Boolean,
     isPlaying: Boolean = true,
+    isShapedScene: Boolean = false,
     inkColor: Color = Color(0xFFFBF6EC),
     modifier: Modifier = Modifier,
 ) {
@@ -211,7 +111,11 @@ internal fun FumeOutOfFrameCropMarksLayer(
         animationSpec = tween(durationMillis = 240),
         label = "fumeRightBleedDp",
     )
-    val phaseState = rememberTier2PhaseState(speed = 0.50f, isPlaying = isPlaying, pausedSpeedMultiplier = 0.18f)
+    val phaseState = rememberOutOfFramePhaseState(
+        isPlaying = isPlaying,
+        pausedDriftRate = 0.18f,
+        speed = 0.50f,
+    )
     val strokes = rememberTier2Strokes()
     val starPath = remember { Path() }
 
@@ -266,152 +170,156 @@ internal fun FumeOutOfFrameCropMarksLayer(
                 val bullSpin = (t * 12f) % 360f
 
                 // 1. 4 Out-of-Frame Editorial Print Crop Brackets, Registration Bullseyes (⊕) & Breathing Stars (✦)
-                for (c in 0 until 4) {
-                    val sx = CORNER_SIGNS_X[c]
-                    val sy = CORNER_SIGNS_Y[c]
-                    val vx = if (sx > 0f) leftRail else rightRail
-                    val vy = if (sy > 0f) topRail else bottomRail
+                // Skipped on shaped scenes (Heart / Circle) so rectangular corner marks never poke out of the silhouette.
+                if (!isShapedScene) {
+                    for (c in 0 until 4) {
+                        val sx = CORNER_SIGNS_X[c]
+                        val sy = CORNER_SIGNS_Y[c]
+                        val vx = if (sx > 0f) leftRail else rightRail
+                        val vy = if (sy > 0f) topRail else bottomRail
 
-                    // Press crop bracket with authentic printmaker's corner miter gap + trim spur
-                    drawLine(
-                        color = cropGold,
-                        start = Offset(vx + sx * miterGap, vy),
-                        end = Offset(vx + sx * (miterGap + cropArmH), vy),
-                        strokeWidth = strokeCrop,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = cropGold,
-                        start = Offset(vx, vy + sy * miterGap),
-                        end = Offset(vx, vy + sy * (miterGap + cropArmV)),
-                        strokeWidth = strokeCrop,
-                        cap = StrokeCap.Round,
-                    )
-                    // Inner fine registration step tick
-                    val stepIn = 5.2.dp.toPx()
-                    val innerArm = 12.dp.toPx()
-                    drawLine(
-                        color = cropIvory.copy(alpha = 0.36f),
-                        start = Offset(vx + sx * stepIn, vy + sy * stepIn),
-                        end = Offset(vx + sx * (stepIn + innerArm), vy + sy * stepIn),
-                        strokeWidth = strokeFine,
-                    )
-                    drawLine(
-                        color = cropIvory.copy(alpha = 0.36f),
-                        start = Offset(vx + sx * stepIn, vy + sy * stepIn),
-                        end = Offset(vx + sx * stepIn, vy + sy * (stepIn + innerArm)),
-                        strokeWidth = strokeFine,
-                    )
-
-                    // Registration bullseye (⊕) hovering along each outer vertical bleed rail
-                    val bx = vx + sx * 7.2.dp.toPx()
-                    val by = vy + sy * 42.dp.toPx()
-                    val bullCol = if (c % 2 == 0) cropGold.copy(alpha = 0.62f) else cropIvory.copy(alpha = 0.56f)
-                    drawCircle(
-                        color = bullCol,
-                        radius = bullR,
-                        center = Offset(bx, by),
-                        style = strokes.thin090,
-                    )
-                    drawCircle(
-                        color = bullCol.copy(alpha = bullCol.alpha * 0.65f),
-                        radius = bullR * 0.38f,
-                        center = Offset(bx, by),
-                    )
-                    rotate(degrees = if (c % 2 == 0) bullSpin else -bullSpin, pivot = Offset(bx, by)) {
+                        // Press crop bracket with authentic printmaker's corner miter gap + trim spur
                         drawLine(
-                            color = bullCol,
-                            start = Offset(bx - bullCross, by),
-                            end = Offset(bx + bullCross, by),
-                            strokeWidth = strokeFine,
+                            color = cropGold,
+                            start = Offset(vx + sx * miterGap, vy),
+                            end = Offset(vx + sx * (miterGap + cropArmH), vy),
+                            strokeWidth = strokeCrop,
                             cap = StrokeCap.Round,
                         )
                         drawLine(
-                            color = bullCol,
-                            start = Offset(bx, by - bullCross),
-                            end = Offset(bx, by + bullCross),
-                            strokeWidth = strokeFine,
+                            color = cropGold,
+                            start = Offset(vx, vy + sy * miterGap),
+                            end = Offset(vx, vy + sy * (miterGap + cropArmV)),
+                            strokeWidth = strokeCrop,
                             cap = StrokeCap.Round,
+                        )
+                        // Inner fine registration step tick
+                        val stepIn = 5.2.dp.toPx()
+                        val innerArm = 12.dp.toPx()
+                        drawLine(
+                            color = cropIvory.copy(alpha = 0.36f),
+                            start = Offset(vx + sx * stepIn, vy + sy * stepIn),
+                            end = Offset(vx + sx * (stepIn + innerArm), vy + sy * stepIn),
+                            strokeWidth = strokeFine,
+                        )
+                        drawLine(
+                            color = cropIvory.copy(alpha = 0.36f),
+                            start = Offset(vx + sx * stepIn, vy + sy * stepIn),
+                            end = Offset(vx + sx * stepIn, vy + sy * (stepIn + innerArm)),
+                            strokeWidth = strokeFine,
+                        )
+
+                        // Registration bullseye (⊕) hovering along each outer vertical bleed rail
+                        val bx = vx + sx * 7.2.dp.toPx()
+                        val by = vy + sy * 42.dp.toPx()
+                        val bullCol = if (c % 2 == 0) cropGold.copy(alpha = 0.62f) else cropIvory.copy(alpha = 0.56f)
+                        drawCircle(
+                            color = bullCol,
+                            radius = bullR,
+                            center = Offset(bx, by),
+                            style = strokes.thin090,
+                        )
+                        drawCircle(
+                            color = bullCol.copy(alpha = bullCol.alpha * 0.65f),
+                            radius = bullR * 0.38f,
+                            center = Offset(bx, by),
+                        )
+                        rotate(degrees = if (c % 2 == 0) bullSpin else -bullSpin, pivot = Offset(bx, by)) {
+                            drawLine(
+                                color = bullCol,
+                                start = Offset(bx - bullCross, by),
+                                end = Offset(bx + bullCross, by),
+                                strokeWidth = strokeFine,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = bullCol,
+                                start = Offset(bx, by - bullCross),
+                                end = Offset(bx, by + bullCross),
+                                strokeWidth = strokeFine,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+
+                        // Breathing gold/ivory 4-point editorial star (✦) hovering right outside Plane 0's 26dp rounded corner arc
+                        val starPhaseSign = if (c == 0 || c == 3) 1f else -1f
+                        val starX = (vx + sx * 11.5.dp.toPx() + driftX * starPhaseSign).coerceIn(9.5.dp.toPx(), (w - 9.5.dp.toPx()).coerceAtLeast(9.5.dp.toPx()))
+                        val starY = (vy + sy * 11.5.dp.toPx() + driftY * sx).coerceIn(9.5.dp.toPx(), (h - 9.5.dp.toPx()).coerceAtLeast(9.5.dp.toPx()))
+                        val starScale = if (c % 2 == 0) breath else counterBreath
+                        val starRadius = (if (c == 1 || c == 2) 8.4.dp.toPx() else 7.2.dp.toPx()) * starScale
+                        val starColor = if (c == 0 || c == 3) {
+                            palette.accent.copy(alpha = 0.84f)
+                        } else {
+                            warmIvory.copy(alpha = 0.78f)
+                        }
+                        drawFourPointSparkle(
+                            cx = starX,
+                            cy = starY,
+                            radius = starRadius,
+                            color = starColor,
+                            innerRatio = 0.24f,
+                            reusablePath = starPath,
                         )
                     }
 
-                    // Breathing gold/ivory 4-point editorial star (✦) hovering right outside Plane 0's 26dp rounded corner arc
-                    val starPhaseSign = if (c == 0 || c == 3) 1f else -1f
-                    val starX = (vx + sx * 11.5.dp.toPx() + driftX * starPhaseSign).coerceIn(9.5.dp.toPx(), (w - 9.5.dp.toPx()).coerceAtLeast(9.5.dp.toPx()))
-                    val starY = (vy + sy * 11.5.dp.toPx() + driftY * sx).coerceIn(9.5.dp.toPx(), (h - 9.5.dp.toPx()).coerceAtLeast(9.5.dp.toPx()))
-                    val starScale = if (c % 2 == 0) breath else counterBreath
-                    val starRadius = (if (c == 1 || c == 2) 8.4.dp.toPx() else 7.2.dp.toPx()) * starScale
-                    val starColor = if (c == 0 || c == 3) {
-                        palette.accent.copy(alpha = 0.84f)
-                    } else {
-                        warmIvory.copy(alpha = 0.78f)
-                    }
-                    drawFourPointEditorialStar(
-                        reusablePath = starPath,
-                        centerX = starX,
-                        centerY = starY,
-                        radius = starRadius,
-                        color = starColor,
-                    )
-                }
-
-                // 2. Top & Bottom Mid-Edge Print Calibration Micro-Ticks + Top-Left Cover-Palette Registration Dots
-                val calHalfSpan = 54.dp.toPx()
-                val calStep = 18.dp.toPx()
-                drawLine(
-                    color = cropIvory.copy(alpha = 0.24f),
-                    start = Offset(cx - calHalfSpan, topRail + 3.dp.toPx()),
-                    end = Offset(cx + calHalfSpan, topRail + 3.dp.toPx()),
-                    strokeWidth = 0.75.dp.toPx(),
-                )
-                drawLine(
-                    color = cropIvory.copy(alpha = 0.24f),
-                    start = Offset(cx - calHalfSpan, bottomRail - 3.dp.toPx()),
-                    end = Offset(cx + calHalfSpan, bottomRail - 3.dp.toPx()),
-                    strokeWidth = 0.75.dp.toPx(),
-                )
-                for (k in -3..3) {
-                    val tx = cx + k * calStep
-                    val tickLen = if (k == 0) 6.2.dp.toPx() else 3.2.dp.toPx()
-                    val tickCol = if (k == 0) cropGold else cropIvory.copy(alpha = 0.38f)
+                    // 2. Top & Bottom Mid-Edge Print Calibration Micro-Ticks + Top-Left Cover-Palette Registration Dots
+                    val calHalfSpan = 54.dp.toPx()
+                    val calStep = 18.dp.toPx()
                     drawLine(
-                        color = tickCol,
-                        start = Offset(tx, topRail),
-                        end = Offset(tx, topRail + tickLen),
-                        strokeWidth = if (k == 0) 1.15.dp.toPx() else 0.80.dp.toPx(),
+                        color = cropIvory.copy(alpha = 0.24f),
+                        start = Offset(cx - calHalfSpan, topRail + 3.dp.toPx()),
+                        end = Offset(cx + calHalfSpan, topRail + 3.dp.toPx()),
+                        strokeWidth = 0.75.dp.toPx(),
                     )
                     drawLine(
-                        color = tickCol,
-                        start = Offset(tx, bottomRail - tickLen),
-                        end = Offset(tx, bottomRail),
-                        strokeWidth = if (k == 0) 1.15.dp.toPx() else 0.80.dp.toPx(),
+                        color = cropIvory.copy(alpha = 0.24f),
+                        start = Offset(cx - calHalfSpan, bottomRail - 3.dp.toPx()),
+                        end = Offset(cx + calHalfSpan, bottomRail - 3.dp.toPx()),
+                        strokeWidth = 0.75.dp.toPx(),
                     )
-                }
-
-                // Cover-palette CMYK-style registration color dots along the top-left outer bleed rail
-                val dotY = topRail + 4.4.dp.toPx()
-                val dotStartX = leftRail + 48.dp.toPx()
-                val dotPitch = 8.5.dp.toPx()
-                val dotRadius = 1.55.dp.toPx() // 3.1dp diameter print swatch circles at 0.55f alpha
-                for (d in 0 until 4) {
-                    val dx = dotStartX + d * dotPitch
-                    val swatch = when (d) {
-                        0 -> lerp(palette.deepBase, warmIvory, 0.22f)
-                        1 -> palette.primary
-                        2 -> palette.secondary
-                        else -> palette.accent
+                    for (k in -3..3) {
+                        val tx = cx + k * calStep
+                        val tickLen = if (k == 0) 6.2.dp.toPx() else 3.2.dp.toPx()
+                        val tickCol = if (k == 0) cropGold else cropIvory.copy(alpha = 0.38f)
+                        drawLine(
+                            color = tickCol,
+                            start = Offset(tx, topRail),
+                            end = Offset(tx, topRail + tickLen),
+                            strokeWidth = if (k == 0) 1.15.dp.toPx() else 0.80.dp.toPx(),
+                        )
+                        drawLine(
+                            color = tickCol,
+                            start = Offset(tx, bottomRail - tickLen),
+                            end = Offset(tx, bottomRail),
+                            strokeWidth = if (k == 0) 1.15.dp.toPx() else 0.80.dp.toPx(),
+                        )
                     }
-                    drawCircle(
-                        color = swatch.copy(alpha = 0.55f),
-                        radius = dotRadius,
-                        center = Offset(dx, dotY),
-                    )
-                    drawCircle(
-                        color = warmIvory.copy(alpha = 0.28f),
-                        radius = dotRadius + 0.55.dp.toPx(),
-                        center = Offset(dx, dotY),
-                        style = strokes.hair075,
-                    )
+
+                    // Cover-palette CMYK-style registration color dots along the top-left outer bleed rail
+                    val dotY = topRail + 4.4.dp.toPx()
+                    val dotStartX = leftRail + 48.dp.toPx()
+                    val dotPitch = 8.5.dp.toPx()
+                    val dotRadius = 1.55.dp.toPx() // 3.1dp diameter print swatch circles at 0.55f alpha
+                    for (d in 0 until 4) {
+                        val dx = dotStartX + d * dotPitch
+                        val swatch = when (d) {
+                            0 -> lerp(palette.deepBase, warmIvory, 0.22f)
+                            1 -> palette.primary
+                            2 -> palette.secondary
+                            else -> palette.accent
+                        }
+                        drawCircle(
+                            color = swatch.copy(alpha = 0.55f),
+                            radius = dotRadius,
+                            center = Offset(dx, dotY),
+                        )
+                        drawCircle(
+                            color = warmIvory.copy(alpha = 0.28f),
+                            radius = dotRadius + 0.55.dp.toPx(),
+                            center = Offset(dx, dotY),
+                            style = strokes.hair075,
+                        )
+                    }
                 }
 
                 // 3. Central Counter-Rotating Editorial Compass Arcs & Drifting `+ / ×` Typography Marks
@@ -517,7 +425,11 @@ internal fun SonnetOutOfFrameViewfinderLayer(
         animationSpec = tween(durationMillis = 240),
         label = "sonnetRightBleedDp",
     )
-    val phaseState = rememberTier2PhaseState(speed = 0.42f, isPlaying = isPlaying, pausedSpeedMultiplier = 0.18f)
+    val phaseState = rememberOutOfFramePhaseState(
+        isPlaying = isPlaying,
+        pausedDriftRate = 0.18f,
+        speed = 0.42f,
+    )
     val strokes = rememberTier2Strokes()
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -678,200 +590,6 @@ internal fun SonnetOutOfFrameViewfinderLayer(
     }
 }
 
-private data class SonnetWatermarkLabels(
-    val primaryDisplay: String,
-    val secondaryDisplay: String,
-)
-
-private fun buildSonnetWatermarkLabels(
-    trackTitle: String,
-    trackArtist: String,
-): SonnetWatermarkLabels {
-    val cleanedTitle = trackTitle
-        .substringBefore('(')
-        .substringBefore('（')
-        .substringBefore('[')
-        .substringBefore('【')
-        .trim()
-        .ifBlank { trackTitle.trim() }
-        .uppercase()
-        .take(14)
-        .ifBlank { "SONNET" }
-
-    val cleanedArtist = trackArtist
-        .replace("/", " · ")
-        .replace("&", " · ")
-        .trim()
-        .uppercase()
-        .take(18)
-        .ifBlank { "SONNET · XIV" }
-
-    return SonnetWatermarkLabels(
-        primaryDisplay = cleanedTitle,
-        secondaryDisplay = cleanedArtist,
-    )
-}
-
-/**
- * 2B. `十四行 Sonnet` (Plane 0 `0.dp`, mounted inside the clipped Plane 0 rounded stage card) —
- * Whisper-subtle Swiss editorial grid hairlines, giant geometric construction circle/arc rule,
- * and oversized decorative display typography (`108.sp` / `76.sp`) anchored at Plane 0 so `+56.dp`
- * foreground poetry floats dramatically in front with rich binocular parallax.
- */
-@Composable
-fun SonnetBackdropTypographyWatermark(
-    palette: CoverFluidPalette,
-    trackTitle: String,
-    trackArtist: String,
-    inkColor: Color = if (palette.isDaylight) palette.inkPrimary else Color.White,
-    modifier: Modifier = Modifier,
-) {
-    val labels = remember(trackTitle, trackArtist) {
-        buildSonnetWatermarkLabels(trackTitle = trackTitle, trackArtist = trackArtist)
-    }
-    val strokes = rememberTier2Strokes()
-    val accentTone = if (palette.isDaylight) palette.inkAccent else palette.accent
-
-    Box(modifier = modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val minDim = size.minDimension
-
-            val gridWhite = inkColor.copy(alpha = if (palette.isDaylight) 0.082f else 0.058f)
-            val gridAccent = accentTone.copy(alpha = 0.072f)
-            val nodeCol = inkColor.copy(alpha = if (palette.isDaylight) 0.11f else 0.085f)
-            val hairPx = 0.85.dp.toPx()
-
-            val colA = w * 0.16f
-            val colB = w * 0.62f
-            val colC = w * 0.85f
-            val rowTop = h * 0.22f
-            val rowMid = h * 0.50f
-            val rowBot = h * 0.78f
-
-            // Swiss modular orthogonal grid hairlines
-            drawLine(gridWhite, Offset(colA, 0f), Offset(colA, h), hairPx)
-            drawLine(gridAccent, Offset(colB, 0f), Offset(colB, h), hairPx)
-            drawLine(gridWhite, Offset(colC, 0f), Offset(colC, h), hairPx)
-
-            drawLine(gridWhite, Offset(0f, rowTop), Offset(w, rowTop), hairPx)
-            drawLine(gridWhite.copy(alpha = 0.045f), Offset(0f, rowMid), Offset(w, rowMid), hairPx)
-            drawLine(gridWhite, Offset(0f, rowBot), Offset(w, rowBot), hairPx)
-
-            // Architectural Swiss diagonal construction rule
-            drawLine(
-                color = accentTone.copy(alpha = 0.056f),
-                start = Offset(colA, h * 0.94f),
-                end = Offset(colC, h * 0.06f),
-                strokeWidth = hairPx,
-            )
-
-            // Giant geometric Swiss circle & concentric arc rule
-            val circleCenter = Offset(colB, rowMid)
-            val mainR = minDim * 0.45f
-            drawCircle(
-                color = accentTone.copy(alpha = 0.078f),
-                radius = mainR,
-                center = circleCenter,
-                style = strokes.fine105,
-            )
-            val outerR = minDim * 0.58f
-            drawArc(
-                color = inkColor.copy(alpha = if (palette.isDaylight) 0.082f else 0.058f),
-                startAngle = -125f,
-                sweepAngle = 215f,
-                useCenter = false,
-                topLeft = Offset(circleCenter.x - outerR, circleCenter.y - outerR),
-                size = Size(outerR * 2f, outerR * 2f),
-                style = strokes.hair075,
-            )
-            drawCircle(
-                color = inkColor.copy(alpha = if (palette.isDaylight) 0.078f else 0.055f),
-                radius = minDim * 0.24f,
-                center = circleCenter,
-                style = strokes.hair075,
-            )
-
-            // Grid intersection registration crosshairs
-            val crossArm = 4.5.dp.toPx()
-            for (ix in 0 until 2) {
-                val gx = if (ix == 0) colA else colB
-                for (iy in 0 until 2) {
-                    val gy = if (iy == 0) rowTop else rowBot
-                    drawLine(nodeCol, Offset(gx - crossArm, gy), Offset(gx + crossArm, gy), hairPx)
-                    drawLine(nodeCol, Offset(gx, gy - crossArm), Offset(gx, gy + crossArm), hairPx)
-                }
-            }
-        }
-
-        // Top-left monumental 108.sp decorative title watermark
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 34.dp, top = 22.dp, end = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = "SONNET · XIV  //  SWISS EDITION",
-                style = PicoTheme.typography.labelSmall.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 4.sp,
-                ),
-                color = accentTone.copy(alpha = if (palette.isDaylight) 0.095f else 0.082f),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-            Text(
-                text = labels.primaryDisplay,
-                style = PicoTheme.typography.labelMedium.copy(
-                    fontSize = 108.sp,
-                    lineHeight = 110.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 6.sp,
-                ),
-                color = accentTone.copy(alpha = if (palette.isDaylight) 0.078f else 0.065f),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-        }
-
-        // Bottom-right oversized 76.sp artist / SONNET · XIV editorial watermark
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(start = 96.dp, end = 36.dp, bottom = 20.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = labels.secondaryDisplay,
-                style = PicoTheme.typography.labelMedium.copy(
-                    fontSize = 76.sp,
-                    lineHeight = 80.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 5.sp,
-                ),
-                color = inkColor.copy(alpha = if (palette.isDaylight) 0.088f else 0.065f),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-            Text(
-                text = "SONNET · XIV  ·  2.39 : 1",
-                style = PicoTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 3.5.sp,
-                ),
-                color = inkColor.copy(alpha = if (palette.isDaylight) 0.098f else 0.074f),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-        }
-    }
-}
-
 private data class TemperaMatSeedSpec(
     val paperEdgeOffsetDp: Float,
     val cornerArmHDp: Float,
@@ -880,9 +598,9 @@ private data class TemperaMatSeedSpec(
 
 private fun buildTemperaMatSeedSpec(trackSeed: String): TemperaMatSeedSpec {
     val h = trackSeed.hashCode()
-    val r0 = tier2Hash21(h, 101)
-    val r1 = tier2Hash21(h, 211)
-    val r2 = tier2Hash21(h, 307)
+    val r0 = outOfFrameHash21(h, 101)
+    val r1 = outOfFrameHash21(h, 211)
+    val r2 = outOfFrameHash21(h, 307)
     return TemperaMatSeedSpec(
         paperEdgeOffsetDp = 10.0f + r0 * 2.5f,
         cornerArmHDp = 24f + r1 * 6f,
@@ -1222,6 +940,7 @@ internal fun CappellaOutOfFrameDuetSonarLayer(
     rightOutOfFrameAllowed: Boolean,
     telemetryFlow: StateFlow<PlaybackTelemetry>,
     isPlaying: Boolean = true,
+    stageSceneMode: FoliaStageSceneMode = FoliaStageSceneMode.NONE,
     inkColor: Color = Color.White,
     modifier: Modifier = Modifier,
 ) {
@@ -1310,10 +1029,19 @@ internal fun CappellaOutOfFrameDuetSonarLayer(
                 val stageW = (trimRight - trimLeft).coerceAtLeast(1f)
                 val stageH = size.height
 
-                // ~0.33 * height radius anchored around x = 0.17 * width / 0.83 * width so outer ripples
-                // step ~14.5dp outside the left/right stage borders while preserving ~1.5dp Canvas anti-clip margin
-                val baseR = stageH * 0.33f
-                val centerInsetX = min(stageW * 0.17f, baseR * 1.015f)
+                // Pull duet sonar arc centers inward to align cleanly with the closer left/right chat bubbles
+                // across Rectangular (0.21), Heart (0.26), and Circle (0.28) silhouettes.
+                val baseR = when (stageSceneMode) {
+                    FoliaStageSceneMode.NONE -> stageH * 0.33f
+                    FoliaStageSceneMode.HEART_PULSE -> stageH * 0.30f
+                    FoliaStageSceneMode.VINYL_OCULAR -> stageH * 0.285f
+                }
+                val insetFrac = when (stageSceneMode) {
+                    FoliaStageSceneMode.NONE -> 0.21f
+                    FoliaStageSceneMode.HEART_PULSE -> 0.26f
+                    FoliaStageSceneMode.VINYL_OCULAR -> 0.28f
+                }
+                val centerInsetX = (stageW * insetFrac).coerceIn(baseR * 0.72f, stageW * 0.42f)
                 val centerY = stageH * 0.50f
 
                 val leftCenterX = trimLeft + centerInsetX

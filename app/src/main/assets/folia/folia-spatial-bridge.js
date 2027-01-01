@@ -3,32 +3,63 @@
   if (window.__foliaSpatialShimInstalled) return;
   window.__foliaSpatialShimInstalled = true;
 
+  var lastWarnAtByKey = {};
+  function warnBridge(key, err) {
+    try {
+      var now = Date.now();
+      var prev = lastWarnAtByKey[key] || 0;
+      if (now - prev < 5000) return;
+      lastWarnAtByKey[key] = now;
+      console.warn('[FoliaBridge]', key, err && err.message ? err.message : err);
+    } catch (_ignored) {}
+  }
+
+  var activeVisualizerMode = null;
+  var activeModVisualizerId = null;
+
   // On real PICO Space Pro hardware (!isEmulator), lock window.devicePixelRatio at high-DPI (2.0)
   // with configurable:false so ?obs=1 (`jet`'s try/catch) cannot clobber DPR down to 1.0.
-  // On the x86_64 QEMU/gfxstream emulator, leave native/OBS 1.0x DPR untouched for Vulkan ColorBuffer stability.
+  // When a community visual mod (Folium) is actively mounted as the foreground visualizer with
+  // performance optimization enabled, `window.__foliaModPerfDpr` temporarily scales DPR (0.75 / 1.0 / 1.35)
+  // to cut 2D/WebGL fill-rate by 54%–86%, then immediately restores native 2.0x when switching back to built-in visualizers!
+  // On the x86_64 QEMU/gfxstream emulator, keep native/OBS 1.0x DPR untouched unless a foreground mod caps it <= 1.0.
   var isEmuRuntime = false;
   try {
     if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.isEmulator === 'function') {
       isEmuRuntime = !!window.FoliaSpatialNative.isEmulator();
     }
-  } catch (e) {}
+  } catch (e) {
+    warnBridge('isEmulator', e);
+  }
 
-  if (!isEmuRuntime) {
-    try {
-      var realDpr = Math.min(2.0, Math.max(1.5, Number(window.devicePixelRatio) || 2.0));
-      if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.getTargetDpr === 'function') {
-        var td = Number(window.FoliaSpatialNative.getTargetDpr());
-        if (isFinite(td) && td >= 1.5) realDpr = td;
-      }
-      Object.defineProperty(window, 'devicePixelRatio', {
-        configurable: false,
-        enumerable: true,
-        get: function () {
-          var override = Number(window.__foliaTargetDpr);
-          return isFinite(override) && override >= 1.5 ? override : realDpr;
-        },
-      });
-    } catch (e) {}
+  window.__foliaModPerfDpr = null;
+
+  try {
+    var nativeFallbackDpr = Number(window.devicePixelRatio) || 1.0;
+    var realDpr = isEmuRuntime
+      ? Math.min(1.0, Math.max(0.5, nativeFallbackDpr))
+      : Math.min(2.0, Math.max(1.5, nativeFallbackDpr || 2.0));
+    if (!isEmuRuntime && window.FoliaSpatialNative && typeof window.FoliaSpatialNative.getTargetDpr === 'function') {
+      var td = Number(window.FoliaSpatialNative.getTargetDpr());
+      if (isFinite(td) && td >= 1.5) realDpr = td;
+    }
+    Object.defineProperty(window, 'devicePixelRatio', {
+      configurable: false,
+      enumerable: true,
+      get: function () {
+        if (activeModVisualizerId && window.__foliaModPerfDpr !== null) {
+          var modDpr = Number(window.__foliaModPerfDpr);
+          if (isFinite(modDpr) && modDpr >= 0.5 && modDpr <= 2.5) {
+            return isEmuRuntime ? Math.min(realDpr, modDpr) : modDpr;
+          }
+        }
+        if (isEmuRuntime) return realDpr;
+        var override = Number(window.__foliaTargetDpr);
+        return isFinite(override) && override >= 1.5 ? override : realDpr;
+      },
+    });
+  } catch (e) {
+    warnBridge('dpr-define', e);
   }
 
   try {
@@ -60,6 +91,8 @@
   var lastConfig = null;
   var lastClock = null;
   var lastAudio = null;
+  var lastBroadcastLyricsSig = '';
+  var postConfigClockRafId = 0;
 
   function emitToSource(es, type, data) {
     if (!es || es.readyState === 2) return;
@@ -71,16 +104,60 @@
     }
   }
 
+  function schedulePostLyricsClockReplay() {
+    if (postConfigClockRafId) {
+      cancelAnimationFrame(postConfigClockRafId);
+      postConfigClockRafId = 0;
+    }
+    postConfigClockRafId = requestAnimationFrame(function () {
+      postConfigClockRafId = 0;
+      try {
+        var freshClk = null;
+        if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.getInitialClock === 'function') {
+          freshClk = window.FoliaSpatialNative.getInitialClock();
+        }
+        if (!freshClk && lastClock) freshClk = lastClock;
+        if (!freshClk) return;
+        var parsedClk = typeof freshClk === 'string' ? JSON.parse(freshClk) : Object.assign({}, freshClk);
+        if (!parsedClk || typeof parsedClk !== 'object') return;
+        // Force Framer Motion's MotionValue (`y.set(n)`) to emit a fresh change event even when paused
+        // or right after async lyrics arrive so Claddagh spans repaint out of initial `opacity: 0` immediately.
+        if (parsedClk.playerState !== 'PLAYING') {
+          parsedClk.currentTime = Math.max(0, (Number(parsedClk.currentTime) || 0) + 0.002);
+        }
+        parsedClk.sentAtMs = Date.now();
+        var filtered = filterClockPayload(JSON.stringify(parsedClk));
+        lastClock = filtered;
+        if (window.__foliumOnHostClock) {
+          try { window.__foliumOnHostClock(JSON.parse(filtered)); } catch (e) { warnBridge('clock-replay-mod', e); }
+        }
+        for (var j = activeSources.length - 1; j >= 0; j--) {
+          var es2 = activeSources[j];
+          if (es2.readyState === 2) {
+            activeSources.splice(j, 1);
+            continue;
+          }
+          emitToSource(es2, 'clock', filtered);
+        }
+      } catch (e) {
+        warnBridge('clock-replay', e);
+      }
+    });
+  }
+
   function broadcast(type, payloadStr) {
     if (type === 'config') lastConfig = payloadStr;
     else if (type === 'clock') lastClock = payloadStr;
     else if (type === 'audio') lastAudio = payloadStr;
+    var parsedForMod = null;
     try {
-      var parsedForMod = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
+      parsedForMod = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
       if (type === 'config' && window.__foliumOnHostConfig) window.__foliumOnHostConfig(parsedForMod);
       else if (type === 'clock' && window.__foliumOnHostClock) window.__foliumOnHostClock(parsedForMod);
       else if (type === 'audio' && window.__foliumOnHostAudio) window.__foliumOnHostAudio(parsedForMod);
-    } catch (e) {}
+    } catch (e) {
+      warnBridge('broadcast-mod:' + type, e);
+    }
     for (var i = activeSources.length - 1; i >= 0; i--) {
       var es = activeSources[i];
       if (es.readyState === 2) {
@@ -88,6 +165,38 @@
         continue;
       }
       emitToSource(es, type, payloadStr);
+    }
+    if (type === 'config' && parsedForMod && typeof parsedForMod === 'object') {
+      var lyrLines = parsedForMod.lyrics && Array.isArray(parsedForMod.lyrics.lines) ? parsedForMod.lyrics.lines : [];
+      var firstLine = lyrLines.length > 0 ? lyrLines[0] : null;
+      var lastLine = lyrLines.length > 0 ? lyrLines[lyrLines.length - 1] : null;
+      var hasWordTimings = false;
+      var totalWordCount = 0;
+      for (var wi = 0; wi < lyrLines.length; wi++) {
+        var lineWords = lyrLines[wi] && Array.isArray(lyrLines[wi].words) ? lyrLines[wi].words : null;
+        if (lineWords && lineWords.length > 0) {
+          hasWordTimings = true;
+          totalWordCount += lineWords.length;
+        }
+      }
+      var nextSig = [
+        String((parsedForMod.song && parsedForMod.song.id) || ''),
+        lyrLines.length,
+        firstLine ? (firstLine.fullText || '') : '',
+        firstLine ? (String(firstLine.startTime) + ':' + String(firstLine.endTime)) : '',
+        lastLine ? (String(lastLine.startTime) + ':' + String(lastLine.endTime)) : '',
+        hasWordTimings ? 'w1' : 'w0',
+        (parsedForMod.lyrics && parsedForMod.lyrics.isWordByWord) ? 'wbw' : 'line',
+        totalWordCount,
+      ].join('|');
+      if (nextSig !== lastBroadcastLyricsSig) {
+        lastBroadcastLyricsSig = nextSig;
+        // Reset monotonic clock slew filter on track/lyrics swap and replay a fresh clock tick after React commits.
+        clockFilter.active = false;
+        if (lyrLines.length > 0) {
+          schedulePostLyricsClockReplay();
+        }
+      }
     }
   }
 
@@ -97,6 +206,7 @@
     anchorTime: 0,
     anchorWallMs: 0,
     rate: 1.0,
+    baseRate: 1.0,
     playerState: '',
     offsetMs: 0,
     duration: 0,
@@ -105,8 +215,6 @@
   // Smooth zero-snap paused/ambient lyric breathing float for lyric-centric styles
   // that otherwise freeze completely when rAF/Pixi stops on pause.
   var PAUSED_FLOAT_MODES = {
-    lumiere: true,
-    hanabi: true,
     sonnet: true,
     tempera: true,
     cadenza: true,
@@ -213,7 +321,8 @@
       ensurePausedFloatLoop();
       var inOffset = obj.lyricOffsetMs || 0;
       var inDur = obj.duration || 0;
-      var inRate = obj.playbackRate || 1.0;
+      var inRate = Number(obj.playbackRate);
+      if (!isFinite(inRate) || inRate <= 0) inRate = 1.0;
       var inElapsed = Math.max(0, (now - (obj.sentAtMs || now)) / 1000);
       var inTargetTime = (obj.currentTime || 0) + (inState === 'PLAYING' ? inElapsed * inRate : 0);
       if (inDur > 0 && inTargetTime > inDur) inTargetTime = inDur;
@@ -224,12 +333,14 @@
         !clockFilter.active ||
         clockFilter.playerState !== 'PLAYING' ||
         clockFilter.offsetMs !== inOffset ||
+        Math.abs(clockFilter.baseRate - inRate) > 0.001 ||
         Math.abs(clockFilter.duration - inDur) > 1.0;
 
       if (shouldSnap) {
         clockFilter.active = true;
         clockFilter.anchorTime = inTargetTime;
         clockFilter.anchorWallMs = now;
+        clockFilter.baseRate = inRate;
         clockFilter.rate = inRate;
         clockFilter.playerState = inState;
         clockFilter.offsetMs = inOffset;
@@ -243,14 +354,16 @@
           // Real user seek / initial audio buffer lock / >85ms drift: snap cleanly
           clockFilter.anchorTime = inTargetTime;
           clockFilter.anchorWallMs = now;
-          clockFilter.rate = 1.0;
+          clockFilter.baseRate = inRate;
+          clockFilter.rate = inRate;
         } else {
-          // Fast responsive C0 monotonic slew so sub-85ms drift locks within ~150ms
+          // Fast responsive C0 monotonic slew preserving non-1.0x playback speeds
           clockFilter.anchorTime = predNow;
           clockFilter.anchorWallMs = now;
+          clockFilter.baseRate = inRate;
           clockFilter.rate = Math.abs(err) < 0.008
-            ? 1.0
-            : Math.max(0.82, Math.min(1.22, 1.0 + err * 1.8));
+            ? inRate
+            : inRate * Math.max(0.82, Math.min(1.22, 1.0 + err * 1.8));
         }
         clockFilter.duration = inDur;
       }
@@ -260,6 +373,7 @@
       obj.playbackRate = clockFilter.rate;
       return JSON.stringify(obj);
     } catch (e) {
+      warnBridge('clock-filter', e);
       return jsonStr;
     }
   }
@@ -278,8 +392,6 @@
     tune: true,
   };
 
-  var activeVisualizerMode = null;
-  var activeModVisualizerId = null;
   var hasDeliveredInitialConfig = false;
   var hasDeliveredInitialMods = false;
 
@@ -311,14 +423,17 @@
       ];
     }
     var fs = 1;
+    var bs = 1;
     try {
-      var raw = getComputedStyle(document.documentElement).getPropertyValue('--folia-frustum-scale');
-      var parsed = parseFloat(raw);
+      var csRoot = getComputedStyle(document.documentElement);
+      var parsed = parseFloat(csRoot.getPropertyValue('--folia-frustum-scale'));
       if (isFinite(parsed) && parsed > 0) fs = parsed;
+      var parsedBeat = parseFloat(csRoot.getPropertyValue('--folia-beat-scale'));
+      if (isFinite(parsedBeat) && parsedBeat > 0) bs = parsedBeat;
     } catch (e) {}
     return [
-      { opacity: fromOp, transform: 'scale(' + (fs * fromScale).toFixed(4) + ')' },
-      { opacity: toOp, transform: 'scale(' + (fs * toScale).toFixed(4) + ')' },
+      { opacity: fromOp, transform: 'scale(' + (fs * bs * fromScale).toFixed(4) + ')' },
+      { opacity: toOp, transform: 'scale(' + (fs * bs * toScale).toFixed(4) + ')' },
     ];
   }
 
@@ -376,10 +491,12 @@
       var h = document.documentElement;
       var b = document.body;
       var r = document.getElementById('root');
-      var rootBg = opts.transparent ? 'transparent' : (opts.fallbackBgHex || '#09090b');
+      var fallbackBg = opts.fallbackBgHex || '#09090b';
+      var rootBg = (opts.transparent || opts.rootTransparent) ? 'transparent' : fallbackBg;
 
       if (h) {
         h.style.setProperty('--folia-root-bg', rootBg);
+        h.style.setProperty('--folia-stage-bg', opts.transparent ? 'transparent' : fallbackBg);
         h.style.background = 'transparent';
         h.style.backgroundColor = 'transparent';
       }
@@ -437,16 +554,20 @@
               },
               configurable: true,
             });
-          } catch (e) {}
+          } catch (e) {
+            warnBridge('stage-size-patch', e);
+          }
         }
         if (opts.stageSig && window.__foliaLastStageSig !== opts.stageSig) {
           window.__foliaLastStageSig = opts.stageSig;
           setTimeout(function () {
-            try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+            try { window.dispatchEvent(new Event('resize')); } catch (e) { warnBridge('stage-resize-event', e); }
           }, 32);
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      warnBridge('apply-surface-opts', e);
+    }
   }
 
   function clearTransitionTimers() {
@@ -558,10 +679,17 @@
   }
 
   function flushPendingAtTrough() {
+    var hasAnnouncedModFromSurf = false;
+    var announcedModFromSurf = null;
+
     // 1. Apply pending surface/background CSS while completely invisible (prevents t=0 black flash)
     if (pendingSurfaceOpts !== null) {
       var surf = pendingSurfaceOpts;
       pendingSurfaceOpts = null;
+      if (surf && Object.prototype.hasOwnProperty.call(surf, 'activeModVisualizerId')) {
+        hasAnnouncedModFromSurf = true;
+        announcedModFromSurf = normalizeModId(surf.activeModVisualizerId);
+      }
       applySurfaceOptsNow(surf);
     }
 
@@ -578,7 +706,8 @@
       broadcast('config', nextStr);
     }
 
-    // 3. Run pending Folium mod visualizer sync
+    // 3. Run pending Folium mod visualizer sync (or deterministically adopt announced mod ID from surfaceOpts
+    //    so built-in <-> mod dual-channel delivery cannot race or double-flash while polling readiness)
     if (pendingModSync !== null) {
       var modTask = pendingModSync;
       pendingModSync = null;
@@ -590,6 +719,9 @@
       } catch (e) {
         console.error('[FoliaBridge] mod sync error', e);
       }
+    } else if (hasAnnouncedModFromSurf && activeModVisualizerId !== announcedModFromSurf) {
+      activeModVisualizerId = announcedModFromSurf;
+      ensurePausedFloatLoop();
     }
   }
 
@@ -702,6 +834,16 @@
     }, fadeDur);
   }
 
+  window.__foliaSetBeatScale = function (scale) {
+    try {
+      var n = Number(scale);
+      var s = isFinite(n) ? Math.max(0.90, Math.min(1.14, n)) : 1.0;
+      if (document.documentElement) {
+        document.documentElement.style.setProperty('--folia-beat-scale', s.toFixed(4));
+      }
+    } catch (e) {}
+  };
+
   window.__foliaApplySurfaceOpts = function (optsInput) {
     var opts = parseJsonSafe(optsInput);
     if (!opts) return;
@@ -741,7 +883,8 @@
   window.__foliaPushConfig = function (jsonStr, surfaceOptsInput) {
     var meta = parseConfigMeta(jsonStr);
     var surfaceOpts = parseJsonSafe(surfaceOptsInput);
-    var announcedModVizId = (surfaceOpts && Object.prototype.hasOwnProperty.call(surfaceOpts, 'activeModVisualizerId'))
+    var hasAnnouncedMod = !!(surfaceOpts && Object.prototype.hasOwnProperty.call(surfaceOpts, 'activeModVisualizerId'));
+    var announcedModVizId = hasAnnouncedMod
       ? normalizeModId(surfaceOpts.activeModVisualizerId)
       : activeModVisualizerId;
 
@@ -752,6 +895,7 @@
         return;
       }
       if (surfaceOpts) applySurfaceOptsNow(surfaceOpts);
+      if (hasAnnouncedMod) activeModVisualizerId = announcedModVizId;
       if (meta && meta.visualizerMode) activeVisualizerMode = meta.visualizerMode;
       applyConfigFloatMeta(meta);
       hasDeliveredInitialConfig = true;
@@ -779,7 +923,30 @@
     startStyleSwitchTransition();
   };
   window.__foliaPushClock = function (jsonStr) { broadcast('clock', filterClockPayload(jsonStr)); };
-  window.__foliaPushAudio = function (jsonStr) { broadcast('audio', jsonStr); };
+  window.__foliaPushAudio = function (jsonStr) {
+    // Claddagh (`回环`) on Desktop orbits smoothly without jumpy bass-radius bounce;
+    // keep WebView bass/power calm on Claddagh while Plane 1 native orbit still uses live telemetry.
+    if (activeVisualizerMode === 'claddagh' && !activeModVisualizerId) {
+      try {
+        var aud = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+        if (aud && typeof aud === 'object') {
+          aud.audioPower = 0;
+          aud.power = 0;
+          aud.energy = 0;
+          if (aud.bands && typeof aud.bands === 'object') {
+            aud.bands.bass = 0;
+            aud.bands.lowMid = 0;
+            aud.bands.vocal = 0;
+          }
+          broadcast('audio', JSON.stringify(aud));
+          return;
+        }
+      } catch (e) {
+        warnBridge('audio-claddagh', e);
+      }
+    }
+    broadcast('audio', jsonStr);
+  };
   window.__foliaGetDebugInfo = function () {
     return JSON.stringify({
       sources: activeSources.length,
@@ -832,22 +999,24 @@
         applyConfigFloatMeta(initMeta);
         hasDeliveredInitialConfig = true;
         emitToSource(self, 'config', lastConfig);
-        try { if (window.__foliumOnHostConfig) window.__foliumOnHostConfig(JSON.parse(lastConfig)); } catch (e) {}
+        try { if (window.__foliumOnHostConfig) window.__foliumOnHostConfig(JSON.parse(lastConfig)); } catch (e) { warnBridge('init-mod-config', e); }
       }
       if (lastClock) {
         emitToSource(self, 'clock', lastClock);
-        try { if (window.__foliumOnHostClock) window.__foliumOnHostClock(JSON.parse(lastClock)); } catch (e) {}
+        try { if (window.__foliumOnHostClock) window.__foliumOnHostClock(JSON.parse(lastClock)); } catch (e) { warnBridge('init-mod-clock', e); }
       }
       if (lastAudio) {
         emitToSource(self, 'audio', lastAudio);
-        try { if (window.__foliumOnHostAudio) window.__foliumOnHostAudio(JSON.parse(lastAudio)); } catch (e) {}
+        try { if (window.__foliumOnHostAudio) window.__foliumOnHostAudio(JSON.parse(lastAudio)); } catch (e) { warnBridge('init-mod-audio', e); }
       }
       try {
         if (window.FoliaSpatialNative && typeof window.FoliaSpatialNative.getFoliumModsBootstrap === 'function' && window.__foliumSyncMods) {
           var bs = window.FoliaSpatialNative.getFoliumModsBootstrap();
           if (bs && bs.length > 2) window.__foliumSyncMods(bs);
         }
-      } catch (e) {}
+      } catch (e) {
+        warnBridge('init-mod-bootstrap', e);
+      }
     }, 30);
   }
   FoliaEventSource.prototype.CONNECTING = 0;

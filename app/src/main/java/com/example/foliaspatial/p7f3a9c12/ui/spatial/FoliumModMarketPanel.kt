@@ -341,6 +341,13 @@ private fun FoliumMarketModCard(
                     maxLines = 1,
                 )
                 MarketMiniBadge(text = originLabel, bg = originBg, ink = originInk)
+                if (item.foliaSpace?.picoOptimized == true) {
+                    MarketMiniBadge(
+                        text = "PICO",
+                        bg = Color(0x3038BDF8),
+                        ink = GlassCyanInk,
+                    )
+                }
                 MarketMiniBadge(text = compatLabel, bg = compatBg, ink = compatInk)
             }
 
@@ -387,6 +394,7 @@ private fun FoliumMarketModCard(
                     val metaLine = buildList {
                         add(item.author)
                         if (item.category.isNotBlank()) add(item.category)
+                        item.foliaSpace?.spatialMode?.let { add(it.shortBadge) }
                         if (sizeLabel.isNotEmpty()) add(sizeLabel)
                     }.joinToString(" · ")
                     Text(

@@ -2,6 +2,9 @@ package com.example.foliaspatial.p7f3a9c12.mods
 
 import android.content.Context
 import com.example.foliaspatial.p7f3a9c12.model.FoliumModManifest
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModPerformanceMode
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModSurfaceOverride
+import com.example.foliaspatial.p7f3a9c12.model.FoliumPicoSpatialMeta
 import com.example.foliaspatial.p7f3a9c12.model.FoliumRegisteredBackground
 import com.example.foliaspatial.p7f3a9c12.model.FoliumRegisteredStageLayer
 import com.example.foliaspatial.p7f3a9c12.model.FoliumRegisteredTuning
@@ -10,6 +13,7 @@ import com.example.foliaspatial.p7f3a9c12.model.FoliumRegistrySnapshot
 import com.example.foliaspatial.p7f3a9c12.model.FoliumSettingField
 import com.example.foliaspatial.p7f3a9c12.model.FoliumSettingOption
 import com.example.foliaspatial.p7f3a9c12.model.FoliumSettingType
+import com.example.foliaspatial.p7f3a9c12.model.FoliumSpatialMode
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -17,6 +21,8 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,7 +33,16 @@ import org.json.JSONObject
  */
 class FoliumVisualModStore(
     private val storageDir: File,
+    private val asyncDiskWrites: Boolean = false,
 ) {
+    private val diskWriter: ExecutorService? = if (asyncDiskWrites) {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "FoliaModStateDiskWriter").apply { isDaemon = true }
+        }
+    } else {
+        null
+    }
+
     val modsDir: File
         get() = File(storageDir, MODS_DIR_NAME)
 
@@ -37,6 +52,7 @@ class FoliumVisualModStore(
     private val enabledFlags = LinkedHashMap<String, Boolean>()
     private val bundledSampleIds = LinkedHashSet<String>()
     private val paramsByScope = LinkedHashMap<String, LinkedHashMap<String, String>>()
+    private val surfaceOverridesByMod = LinkedHashMap<String, FoliumModSurfaceOverride>()
 
     init {
         runCatching { storageDir.mkdirs() }
@@ -77,6 +93,7 @@ class FoliumVisualModStore(
         val deleted = if (target.exists()) target.deleteRecursively() else false
         enabledFlags.remove(modId)
         bundledSampleIds.remove(modId)
+        surfaceOverridesByMod.remove(modId)
         // Clean scopes belonging to this mod (`visualizer:<modId>:...`, `background:<modId>:...`, `tuning:...`)
         paramsByScope.keys.removeAll { scope ->
             scope.startsWith("visualizer:$modId:") ||
@@ -107,6 +124,21 @@ class FoliumVisualModStore(
         if (paramsByScope.remove(scope.trim()) != null) {
             persistStateToDisk()
         }
+    }
+
+    @Synchronized
+    fun getSurfaceOverrides(): Map<String, FoliumModSurfaceOverride> =
+        surfaceOverridesByMod.toMap()
+
+    @Synchronized
+    fun setSurfaceOverride(modId: String, override: FoliumModSurfaceOverride) {
+        if (!isValidModId(modId)) return
+        if (override == FoliumModSurfaceOverride.AUTO) {
+            surfaceOverridesByMod.remove(modId)
+        } else {
+            surfaceOverridesByMod[modId] = override
+        }
+        persistStateToDisk()
     }
 
     @Synchronized
@@ -284,21 +316,24 @@ class FoliumVisualModStore(
         visualModsEnabled: Boolean,
         activeModVizId: String?,
         activeModBgId: String?,
+        perfMode: com.example.foliaspatial.p7f3a9c12.model.FoliumModPerformanceMode =
+            com.example.foliaspatial.p7f3a9c12.model.FoliumModPerformanceMode.BALANCED,
     ): String {
         val modsArr = JSONArray()
         if (visualModsEnabled) {
             for (m in listInstalledMods()) {
                 if (!m.enabled) continue
-                modsArr.put(
-                    JSONObject()
-                        .put("id", m.id)
-                        .put("name", m.name)
-                        .put("version", m.version)
-                        .put("author", m.author)
-                        .put("folium", m.foliumVersion)
-                        .put("client", m.clientEntry)
-                        .put("preview", m.previewPath ?: JSONObject.NULL),
-                )
+                val modObj = JSONObject()
+                    .put("id", m.id)
+                    .put("name", m.name)
+                    .put("version", m.version)
+                    .put("author", m.author)
+                    .put("folium", m.foliumVersion)
+                    .put("client", m.clientEntry)
+                    .put("preview", m.previewPath ?: JSONObject.NULL)
+                    .put("surfaceOverride", (surfaceOverridesByMod[m.id] ?: FoliumModSurfaceOverride.AUTO).id)
+                serializeFoliaSpaceMeta(m.foliaSpace)?.let { modObj.put("foliaSpace", it) }
+                modsArr.put(modObj)
             }
         }
         val paramsObj = JSONObject()
@@ -307,10 +342,19 @@ class FoliumVisualModStore(
             for ((k, v) in kv) inner.put(k, v)
             paramsObj.put(scope, inner)
         }
+        val perfObj = JSONObject()
+            .put("mode", perfMode.id)
+            .put("dprScale", perfMode.dprScale.toDouble())
+            .put("renderQuality", perfMode.renderQuality)
+            .put("maxFps", perfMode.maxFps)
+            .put("shadowBlurScale", perfMode.shadowBlurScale.toDouble())
+            .put("disableWebGlAntialias", perfMode.disableWebGlAntialias)
+            .put("simplifyCssFilters", perfMode.simplifyCssFilters)
         return JSONObject()
             .put("enabled", visualModsEnabled)
             .put("activeVisualizerId", activeModVizId ?: JSONObject.NULL)
             .put("activeBackgroundId", activeModBgId ?: JSONObject.NULL)
+            .put("perfProfile", perfObj)
             .put("mods", modsArr)
             .put("params", paramsObj)
             .toString()
@@ -419,6 +463,8 @@ class FoliumVisualModStore(
             f.canonicalPath.startsWith(rootCanonical) && f.isFile && f.length() > 0L
         }
 
+        val foliaSpaceMeta = parseFoliaSpaceMeta(obj.optJSONObject("foliaSpace"), modRoot)
+
         return Result.success(
             FoliumModManifest(
                 id = id,
@@ -429,8 +475,8 @@ class FoliumVisualModStore(
                 foliumVersion = obj.optInt("folium", 1).coerceIn(1, 2),
                 clientEntry = clientRaw,
                 previewPath = safePreview,
-                hasMainEntry = mainEntry.isNotEmpty(),
                 enabled = true,
+                foliaSpace = foliaSpaceMeta,
             ),
         )
     }
@@ -467,40 +513,68 @@ class FoliumVisualModStore(
                     if (map.isNotEmpty()) paramsByScope[scope] = map
                 }
             }
+            root.optJSONObject("surfaceOverrides")?.let { oObj ->
+                val keys = oObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val ov = FoliumModSurfaceOverride.fromId(oObj.optString(k, ""))
+                    if (k.isNotEmpty() && ov != FoliumModSurfaceOverride.AUTO) {
+                        surfaceOverridesByMod[k] = ov
+                    }
+                }
+            }
         }
     }
 
     private fun persistStateToDisk() {
-        runCatching {
-            if (!storageDir.exists()) storageDir.mkdirs()
-            val enObj = JSONObject()
-            for ((k, v) in enabledFlags) enObj.put(k, v)
-            val samplesArr = JSONArray()
-            for (id in bundledSampleIds) samplesArr.put(id)
-            val pObj = JSONObject()
-            for ((scope, kv) in paramsByScope) {
-                val inner = JSONObject()
-                for ((k, v) in kv) inner.put(k, v)
-                pObj.put(scope, inner)
-            }
-            val root = JSONObject()
-                .put("version", 1)
-                .put("enabled", enObj)
-                .put("bundledSamples", samplesArr)
-                .put("params", pObj)
-            val tmp = File(storageDir, "$STATE_FILE_NAME.tmp")
-            tmp.writeText(root.toString(), Charsets.UTF_8)
-            val moved = runCatching {
-                Files.move(tmp.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            }.isSuccess
-            if (!moved) {
-                runCatching {
-                    Files.move(tmp.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                }.onFailure {
-                    if (stateFile.exists()) stateFile.delete()
-                    tmp.renameTo(stateFile)
+        val enabledSnapshot = LinkedHashMap(enabledFlags)
+        val bundledSnapshot = bundledSampleIds.toList()
+        val paramsSnapshot = paramsByScope.mapValues { (_, kv) -> LinkedHashMap(kv) }
+        val overridesSnapshot = LinkedHashMap(surfaceOverridesByMod)
+
+        val writeTask: () -> Unit = {
+            runCatching {
+                if (!storageDir.exists()) storageDir.mkdirs()
+                val enObj = JSONObject()
+                for ((k, v) in enabledSnapshot) enObj.put(k, v)
+                val samplesArr = JSONArray()
+                for (id in bundledSnapshot) samplesArr.put(id)
+                val pObj = JSONObject()
+                for ((scope, kv) in paramsSnapshot) {
+                    val inner = JSONObject()
+                    for ((k, v) in kv) inner.put(k, v)
+                    pObj.put(scope, inner)
+                }
+                val ovObj = JSONObject()
+                for ((modId, ov) in overridesSnapshot) {
+                    if (ov != FoliumModSurfaceOverride.AUTO) ovObj.put(modId, ov.id)
+                }
+                val root = JSONObject()
+                    .put("version", 1)
+                    .put("enabled", enObj)
+                    .put("bundledSamples", samplesArr)
+                    .put("params", pObj)
+                    .put("surfaceOverrides", ovObj)
+                val tmp = File(storageDir, "$STATE_FILE_NAME.tmp")
+                tmp.writeText(root.toString(), Charsets.UTF_8)
+                val moved = runCatching {
+                    Files.move(tmp.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                }.isSuccess
+                if (!moved) {
+                    runCatching {
+                        Files.move(tmp.toPath(), stateFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }.onFailure {
+                        if (stateFile.exists()) stateFile.delete()
+                        tmp.renameTo(stateFile)
+                    }
                 }
             }
+        }
+        val executor = diskWriter
+        if (executor == null) {
+            writeTask()
+        } else {
+            runCatching { executor.execute(writeTask) }
         }
     }
 
@@ -541,7 +615,70 @@ class FoliumVisualModStore(
             File(context.filesDir, MODS_DIR_NAME).apply { if (!exists()) mkdirs() }
 
         fun create(context: Context): FoliumVisualModStore =
-            FoliumVisualModStore(context.filesDir)
+            FoliumVisualModStore(context.filesDir, asyncDiskWrites = true)
+
+        fun parseFoliaSpaceMeta(
+            obj: JSONObject?,
+            modRoot: File? = null,
+        ): FoliumPicoSpatialMeta? {
+            if (obj == null) return null
+            val specVersion = obj.optInt("specVersion", 1).coerceAtLeast(1)
+            val picoOptimized = obj.optBoolean("picoOptimized", false)
+            val spatialMode = FoliumSpatialMode.fromId(obj.optString("spatialMode", ""))
+            val companionSupported = if (obj.has("companionSupported") && !obj.isNull("companionSupported")) {
+                obj.optBoolean("companionSupported")
+            } else {
+                null
+            }
+            val rawTier = obj.optString("recommendedPerfTier", "").trim().lowercase()
+            val recommendedPerfTier = FoliumModPerformanceMode.entries
+                .firstOrNull { it.id == rawTier }
+                ?.id
+            val maxDpr = if (obj.has("maxDpr") && !obj.isNull("maxDpr")) {
+                val num = obj.optDouble("maxDpr", Double.NaN)
+                if (num.isFinite()) num.toFloat().coerceIn(0.5f, 2.0f) else null
+            } else {
+                null
+            }
+            val safeMarginPct = if (obj.has("safeMarginPct") && !obj.isNull("safeMarginPct")) {
+                val num = obj.optDouble("safeMarginPct", Double.NaN)
+                if (num.isFinite()) num.toInt().coerceIn(0, 20) else null
+            } else {
+                null
+            }
+            val rawSceneAsset = obj.optString("sceneAsset", "").trim().replace('\\', '/').removePrefix("./")
+            val sceneAsset = rawSceneAsset.takeIf { rel ->
+                if (rel.isEmpty() || !isSafeRelativeEntryPath(rel)) return@takeIf false
+                if (modRoot == null) return@takeIf true
+                val f = File(modRoot, rel)
+                val rootCanon = modRoot.canonicalPath + File.separator
+                f.canonicalPath.startsWith(rootCanon)
+            }
+            return FoliumPicoSpatialMeta(
+                specVersion = specVersion,
+                picoOptimized = picoOptimized,
+                spatialMode = spatialMode,
+                companionSupported = companionSupported,
+                recommendedPerfTier = recommendedPerfTier,
+                maxDpr = maxDpr,
+                safeMarginPct = safeMarginPct,
+                sceneAsset = sceneAsset,
+            )
+        }
+
+        fun serializeFoliaSpaceMeta(meta: FoliumPicoSpatialMeta?): JSONObject? {
+            if (meta == null) return null
+            val obj = JSONObject()
+                .put("specVersion", meta.specVersion)
+                .put("picoOptimized", meta.picoOptimized)
+            meta.spatialMode?.let { obj.put("spatialMode", it.id) }
+            meta.companionSupported?.let { obj.put("companionSupported", it) }
+            meta.recommendedPerfTier?.let { obj.put("recommendedPerfTier", it) }
+            meta.maxDpr?.let { obj.put("maxDpr", it.toDouble()) }
+            meta.safeMarginPct?.let { obj.put("safeMarginPct", it) }
+            meta.sceneAsset?.let { obj.put("sceneAsset", it) }
+            return obj
+        }
 
         private fun parseSettingsSchema(arr: JSONArray?): List<FoliumSettingField> {
             if (arr == null) return emptyList()
@@ -611,6 +748,7 @@ class FoliumVisualModStore(
                                 hostBackground = o.optBoolean("hostBackground", true),
                                 previewUrl = o.optString("previewUrl", "").trim().ifBlank { null },
                                 settings = parseSettingsSchema(o.optJSONArray("settings")),
+                                foliaSpace = parseFoliaSpaceMeta(o.optJSONObject("foliaSpace")),
                             ),
                         )
                     }
@@ -693,10 +831,19 @@ class FoliumVisualModStore(
   "folium": 1,
   "id": "sample-aurora-visualizer",
   "name": "虹光歌词（官方样例）",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "Folia Space",
-  "description": "移植自上游 sample-aurora-visualizer：居中展示当前句并逐字虹光扫过，附带字号与辉光参数。",
-  "client": "client.mjs"
+  "description": "移植自上游 sample-aurora-visualizer 并按 foliaSpace v1 规范适配 PICO 立体景深与悬浮歌词：居中展示当前句并逐字虹光扫过。",
+  "client": "client.mjs",
+  "foliaSpace": {
+    "specVersion": 1,
+    "picoOptimized": true,
+    "spatialMode": "transparent-layer",
+    "companionSupported": true,
+    "recommendedPerfTier": "balanced",
+    "maxDpr": 1.5,
+    "safeMarginPct": 9
+  }
 }"""
 
         private const val SAMPLE_AURORA_CLIENT = """
@@ -727,8 +874,11 @@ const buildCharTimings = (line) => {
 };
 
 const mountAurora = (folium, container, ctx) => {
+  const pico = ctx.foliaSpace || null;
+  const safeMargin = pico && isFinite(Number(pico.safeMarginPct)) ? Number(pico.safeMarginPct) : 9;
+  const scenePad = pico && (pico.stageSceneMode === 'heart' || pico.stageSceneMode === 'circle') ? 5 : 0;
   const shell = document.createElement('div');
-  shell.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:0 9%;box-sizing:border-box;overflow:hidden;pointer-events:none;';
+  shell.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:0 ' + (safeMargin + scenePad) + '%;box-sizing:border-box;overflow:hidden;pointer-events:none;';
 
   const songBadge = document.createElement('div');
   songBadge.style.cssText = 'font-size:13px;letter-spacing:0.18em;text-transform:uppercase;opacity:0.62;';
@@ -822,6 +972,7 @@ export default function activate(folium) {
     id: 'aurora-text',
     label: { 'zh-CN': '虹光', en: 'Aurora' },
     order: 420,
+    hostLayers: { background: true },
     settings: [
       { key: 'fontScale', type: 'number', label: { 'zh-CN': '字号缩放', en: 'Font scale' }, min: 0.7, max: 1.4, step: 0.05, defaultValue: 1.0 },
       { key: 'glowIntensity', type: 'number', label: { 'zh-CN': '虹光辉光', en: 'Glow' }, min: 0.2, max: 1.6, step: 0.05, defaultValue: 1.0 },
@@ -835,10 +986,16 @@ export default function activate(folium) {
   "folium": 2,
   "id": "sample-nebula-bg",
   "name": "星尘极光背景（官方样例）",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Folia Space",
-  "description": "音频律动驱动的 Canvas2D 极光丝带与漫游星尘背景模组。",
-  "client": "client.mjs"
+  "description": "音频律动驱动的 Canvas2D 极光丝带与漫游星尘背景模组（已按 foliaSpace v1 规范限幅 DPR）。",
+  "client": "client.mjs",
+  "foliaSpace": {
+    "specVersion": 1,
+    "picoOptimized": true,
+    "recommendedPerfTier": "balanced",
+    "maxDpr": 1.25
+  }
 }"""
 
         private const val SAMPLE_NEBULA_BG_CLIENT = """
@@ -961,10 +1118,17 @@ export default function activate(folium) {
   "folium": 2,
   "id": "sample-cinematic-frame",
   "name": "拍点光学取景框（官方样例）",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Folia Space",
   "description": "挂载在 player.stage.front 的轻盈取景角标叠加层，随音乐拍点呼吸。",
-  "client": "client.mjs"
+  "client": "client.mjs",
+  "foliaSpace": {
+    "specVersion": 1,
+    "picoOptimized": true,
+    "spatialMode": "transparent-layer",
+    "companionSupported": false,
+    "maxDpr": 1.5
+  }
 }"""
 
         private const val SAMPLE_FRAME_LAYER_CLIENT = """

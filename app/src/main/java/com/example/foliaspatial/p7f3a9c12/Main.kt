@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.dp
 import com.example.foliaspatial.p7f3a9c12.ui.containers.CompanionLyricsWindow
 import com.example.foliaspatial.p7f3a9c12.ui.screens.COMPANION_WINDOW_ID
 import com.example.foliaspatial.p7f3a9c12.ui.screens.MainStudioScreen
-import com.pico.spatial.ui.design.PicoTheme
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.FoliaTheme
 import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
 import com.pico.spatial.ui.foundation.dsl.Form
 import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
@@ -19,7 +19,7 @@ fun mainApp(scope: SpatialAppScope) =
     with(scope) {
         // 1. Primary Studio Hub (Shared Space borderless Infinite Bravais Wall + Folia Visualizer Stage)
         DefaultWindowContainer {
-            PicoTheme {
+            FoliaTheme {
                 MainStudioScreen(
                     modifier = Modifier.windowConstraints(
                         minWidth = 1100.dp,
@@ -43,7 +43,7 @@ fun mainApp(scope: SpatialAppScope) =
                 enableMaterialBackground = false
             },
         ) {
-            PicoTheme {
+            FoliaTheme {
                 CompanionLyricsWindow(
                     modifier = Modifier.windowConstraints(
                         minWidth = 860.dp,

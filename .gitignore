@@ -37,7 +37,7 @@ google-services.json
 .cursor/
 .scratch/
 .pico/
-.pico-env.json
+/.pico-env.json
 GEMINI.md
 CLAUDE.md
 PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md

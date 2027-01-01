@@ -18,6 +18,7 @@ object LyricParser {
 
     private val ENHANCED_LINE_TAG = Pattern.compile("^\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?](.*)$")
     private val ENHANCED_WORD_TAG = Pattern.compile("<(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?>([^<]*)")
+    private val AWLRC_WORD_TAG = Pattern.compile("<(\\d+),(\\d+)>([^<]*)")
     private val YRC_LINE_TAG = Pattern.compile("^\\[(\\d+),(\\d+)](.*)$")
     private val YRC_LINE_START_WORD_TAG = Pattern.compile("^\\[\\d+,\\d+]\\s*\\(\\d+,\\d+(?:,\\d+)?\\)")
     private val YRC_THREE_NUM_TAG = Pattern.compile("\\(\\d+,\\d+,\\d+\\)")
@@ -78,7 +79,7 @@ object LyricParser {
                     else -> "QRC"
                 }
             }
-            ENHANCED_WORD_TAG.matcher(trimmed).find() -> "ELRC"
+            ENHANCED_WORD_TAG.matcher(trimmed).find() || AWLRC_WORD_TAG.matcher(trimmed).find() -> "ELRC"
             else -> "LRC"
         }
     }
@@ -803,7 +804,25 @@ object LyricParser {
                 }
                 entries.add(RawEntry(startMs, plainBuilder.toString().trim(), parsedSyllables))
             } else {
-                entries.add(RawEntry(startMs, body, null))
+                // Bodian / Kuwo decoded AWLRC inline relative word timings: `[mm:ss.SSS]<relStartMs,durMs>字`
+                val awlrcMatcher = AWLRC_WORD_TAG.matcher(body)
+                val awlrcSyllables = mutableListOf<LyricSyllable>()
+                val awlrcPlain = StringBuilder()
+                while (awlrcMatcher.find()) {
+                    val relStart = awlrcMatcher.group(1)?.toLongOrNull() ?: 0L
+                    val durMs = (awlrcMatcher.group(2)?.toLongOrNull() ?: 0L).coerceAtLeast(40L)
+                    val wTxt = awlrcMatcher.group(3) ?: ""
+                    if (wTxt.isNotEmpty()) {
+                        val absStart = (startMs + relStart).coerceAtLeast(0L)
+                        awlrcSyllables.add(LyricSyllable(wTxt, absStart, absStart + durMs))
+                        awlrcPlain.append(wTxt)
+                    }
+                }
+                if (awlrcSyllables.isNotEmpty()) {
+                    entries.add(RawEntry(startMs, awlrcPlain.toString().trim(), awlrcSyllables))
+                } else {
+                    entries.add(RawEntry(startMs, body, null))
+                }
             }
         }
 

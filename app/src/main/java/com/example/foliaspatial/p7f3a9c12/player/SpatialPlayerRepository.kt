@@ -1,10 +1,12 @@
 package com.example.foliaspatial.p7f3a9c12.player
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Environment
@@ -12,8 +14,14 @@ import android.util.Log
 import com.example.foliaspatial.p7f3a9c12.audio.ProceduralDemoAudioGenerator
 import com.example.foliaspatial.p7f3a9c12.audio.RealAudioFftAnalyzer
 import com.example.foliaspatial.p7f3a9c12.audio.SpatialAudioFxController
+import com.example.foliaspatial.p7f3a9c12.model.AudioEffectChainParams
+import com.example.foliaspatial.p7f3a9c12.model.AudioEffectParamId
+import com.example.foliaspatial.p7f3a9c12.model.AudioEqCustomSlot
 import com.example.foliaspatial.p7f3a9c12.model.AudioEqPreset
 import com.example.foliaspatial.p7f3a9c12.model.AudioEqState
+import com.example.foliaspatial.p7f3a9c12.model.AudioStreamSpec
+import com.example.foliaspatial.p7f3a9c12.model.EQ_BAND_FREQUENCIES_HZ
+import com.example.foliaspatial.p7f3a9c12.model.FoliaStageSceneMode
 import com.example.foliaspatial.p7f3a9c12.model.MonetDescriptionMode
 import com.example.foliaspatial.p7f3a9c12.model.SongNoteRecord
 import com.example.foliaspatial.p7f3a9c12.lyrics.LyricParser
@@ -29,6 +37,8 @@ import com.example.foliaspatial.p7f3a9c12.model.AiThemeSettings
 import com.example.foliaspatial.p7f3a9c12.model.FoliumCompatibilityLevel
 import com.example.foliaspatial.p7f3a9c12.model.FoliumMarketFilter
 import com.example.foliaspatial.p7f3a9c12.model.FoliumMarketModItem
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModPerformanceMode
+import com.example.foliaspatial.p7f3a9c12.model.FoliumModSurfaceOverride
 import com.example.foliaspatial.p7f3a9c12.model.FoliumRegistrySnapshot
 import com.example.foliaspatial.p7f3a9c12.mods.FoliumMarketplaceClient
 import com.example.foliaspatial.p7f3a9c12.mods.FoliumVisualModStore
@@ -40,14 +50,17 @@ import com.example.foliaspatial.p7f3a9c12.model.ChromeThemeMode
 import com.example.foliaspatial.p7f3a9c12.model.CustomUserPlaylist
 import com.example.foliaspatial.p7f3a9c12.model.DEFAULT_BRAVAIS_BACKDROP_OPACITY
 import com.example.foliaspatial.p7f3a9c12.model.DEFAULT_BRAVAIS_TILE_SCALE
-import com.example.foliaspatial.p7f3a9c12.model.DEFAULT_STAGE_Z_DEPTH_DP
 import com.example.foliaspatial.p7f3a9c12.model.ExploreCategory
 import com.example.foliaspatial.p7f3a9c12.model.FoliaBackgroundMode
 import com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode
+import com.example.foliaspatial.p7f3a9c12.model.VisualizerStageSurface
+import com.example.foliaspatial.p7f3a9c12.model.resolveVisualizerForSurface
 import com.example.foliaspatial.p7f3a9c12.model.FumeTrackingMode
 import com.example.foliaspatial.p7f3a9c12.model.HanabiColorPreset
 import com.example.foliaspatial.p7f3a9c12.model.LatentDisplayMode
 import com.example.foliaspatial.p7f3a9c12.model.LumiereColorMixPreset
+import com.example.foliaspatial.p7f3a9c12.model.LxMusicConfig
+import com.example.foliaspatial.p7f3a9c12.model.LxMusicScriptRecord
 import com.example.foliaspatial.p7f3a9c12.model.LyricAnimationIntensity
 import com.example.foliaspatial.p7f3a9c12.model.LyricCandidate
 import com.example.foliaspatial.p7f3a9c12.model.LyricFontStyle
@@ -67,6 +80,7 @@ import com.example.foliaspatial.p7f3a9c12.model.NebbiaFadePreset
 import com.example.foliaspatial.p7f3a9c12.model.NebbiaScenePreset
 import com.example.foliaspatial.p7f3a9c12.model.NomandEffectMode
 import com.example.foliaspatial.p7f3a9c12.model.OnlineAudioQuality
+import com.example.foliaspatial.p7f3a9c12.model.PlaybackNotice
 import com.example.foliaspatial.p7f3a9c12.model.PlaybackOrderMode
 import com.example.foliaspatial.p7f3a9c12.model.PlaybackTelemetry
 import com.example.foliaspatial.p7f3a9c12.model.PlayerUiState
@@ -78,11 +92,13 @@ import com.example.foliaspatial.p7f3a9c12.model.SpatialVisualConfig
 import com.example.foliaspatial.p7f3a9c12.model.StudioSurfaceMode
 import com.example.foliaspatial.p7f3a9c12.model.TemperaColorMode
 import com.example.foliaspatial.p7f3a9c12.model.TiltColorPreset
+import com.example.foliaspatial.p7f3a9c12.model.ToastNotice
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
 import com.example.foliaspatial.p7f3a9c12.model.TuneCharacterPreset
 import com.example.foliaspatial.p7f3a9c12.model.TuneScenePreset
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
 import com.example.foliaspatial.p7f3a9c12.sources.AmllLyricClient
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaSourcePluginRegistry
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaStageBridgeClient
 import com.example.foliaspatial.p7f3a9c12.sources.LocalDeviceMusicScanner
@@ -90,15 +106,26 @@ import com.example.foliaspatial.p7f3a9c12.sources.LrcLibClient
 import com.example.foliaspatial.p7f3a9c12.sources.RemotePlayerSnapshot
 import com.example.foliaspatial.p7f3a9c12.sources.SubsonicSourceClient
 import com.example.foliaspatial.p7f3a9c12.sources.UnifiedLyricSearchService
+import com.example.foliaspatial.p7f3a9c12.sources.bodian.BodianQrState
+import com.example.foliaspatial.p7f3a9c12.sources.bodian.BodianStandaloneClient
+import com.example.foliaspatial.p7f3a9c12.sources.fnmusic.FnMusicStandaloneClient
 import com.example.foliaspatial.p7f3a9c12.sources.kugou.KuGouStandaloneClient
+import com.example.foliaspatial.p7f3a9c12.sources.lxmusic.LxMusicCatalogClient
+import com.example.foliaspatial.p7f3a9c12.sources.lxmusic.LxMusicSandboxEngine
+import com.example.foliaspatial.p7f3a9c12.sources.lxmusic.LxMusicScriptStore
 import com.example.foliaspatial.p7f3a9c12.sources.netease.NetEaseStandaloneClient
 import com.example.foliaspatial.p7f3a9c12.sources.qq.QqMusicStandaloneClient
+import com.example.foliaspatial.p7f3a9c12.sources.ytm.YouTubeMusicStandaloneClient
+import com.example.foliaspatial.p7f3a9c12.ui.spatial.SpatialCoverCache
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,7 +133,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Application-wide singleton repository for Folia Space synchronized across:
@@ -139,14 +168,15 @@ object SpatialPlayerRepository {
         if (!s.isPlaying) {
             return _telemetry.value.positionMs.coerceIn(0L, dur)
         }
+        val mp = mediaPlayer
         return when {
             s.isExternalStageDriven -> {
                 val now = System.currentTimeMillis()
                 (externalClockAnchorPosMs + (now - externalClockAnchorWallMs)).coerceIn(0L, dur)
             }
-            usingPreparedMediaPlayer && mediaPlayer != null -> {
+            usingPreparedMediaPlayer && mp != null -> {
                 runCatching {
-                    mediaPlayer!!.currentPosition.toLong().coerceIn(0L, dur)
+                    mp.currentPosition.toLong().coerceIn(0L, dur)
                 }.getOrDefault(_telemetry.value.positionMs.coerceIn(0L, dur))
             }
             else -> _telemetry.value.positionMs.coerceIn(0L, dur)
@@ -165,29 +195,27 @@ object SpatialPlayerRepository {
     private const val EMPTY_BANNER_SUBSONIC_EMPTY = "当前服务器暂无曲目"
     private const val EMPTY_BANNER_NETEASE_DISABLED = "网易云音源未启用，可在「设置 → 音源与模组」中开启"
     private const val EMPTY_BANNER_LOGIN_REQUIRED = "请先点击顶栏「网页登录」同步歌单"
+    private const val EMPTY_BANNER_BODIAN_LOGIN = "请先点击顶栏「扫码登录」同步波点音乐歌单"
+    private const val EMPTY_BANNER_FN_UNCONFIGURED = "未连接飞牛音乐，请在「设置 → 桥接与自托管」中登录"
+    private const val EMPTY_BANNER_FN_EMPTY = "飞牛音乐当前曲库为空"
+    private const val EMPTY_BANNER_YTM_EMPTY = "暂未获取到 YouTube Music 内容，请检查网络或切换访客/账号模式"
+    private const val EMPTY_BANNER_LX_UNCONFIGURED = "尚未导入 LX 洛雪音源脚本，请在「设置 → 音源与模组」中导入"
+    private const val EMPTY_BANNER_LX_EMPTY = "当前 LX 洛雪平台暂无榜单内容"
     private const val EMPTY_BANNER_NO_PLAYLISTS = "暂未获取到歌单内容"
-
-    private val EMPTY_SOURCE_BANNERS: Set<String> = setOf(
-        EMPTY_BANNER_LIKED,
-        EMPTY_BANNER_PINNED,
-        EMPTY_BANNER_RECENT,
-        EMPTY_BANNER_LOCAL,
-        EMPTY_BANNER_PC_DISCONNECTED,
-        EMPTY_BANNER_PC_EMPTY,
-        EMPTY_BANNER_SUBSONIC_UNCONFIGURED,
-        EMPTY_BANNER_SUBSONIC_EMPTY,
-        EMPTY_BANNER_NETEASE_DISABLED,
-        EMPTY_BANNER_LOGIN_REQUIRED,
-        EMPTY_BANNER_NO_PLAYLISTS,
-        "尚未收藏歌曲，点击底部播放栏红心即可加入「我喜欢」",
-        "暂无已钉或自建歌单，点击顶栏「+ 歌单」或展开歌单点击「钉在桌面」即可固定",
-    )
 
     private val stageClient = FoliaStageBridgeClient()
     private val subsonicClient = SubsonicSourceClient()
     private val netEaseClient = NetEaseStandaloneClient()
     private val qqClient = QqMusicStandaloneClient
     private val kugouClient = KuGouStandaloneClient
+    private val fnMusicClient = FnMusicStandaloneClient()
+    private val ytmClient = YouTubeMusicStandaloneClient()
+    private val lxScriptStore = LxMusicScriptStore()
+    private val lxCatalogClient = LxMusicCatalogClient()
+    private val lxSandbox = LxMusicSandboxEngine.shared
+    private val coverDownloadHttpClient: okhttp3.OkHttpClient by lazy {
+        FoliaHttpClients.newClient(connectTimeoutSec = 5L, readTimeoutSec = 8L)
+    }
 
     private var appContext: Context? = null
     private var sourceRegistry: FoliaSourcePluginRegistry? = null
@@ -197,9 +225,10 @@ object SpatialPlayerRepository {
     private val aiThemeClient = AiThemeApiClient()
     private var activeAiThemeJob: Job? = null
     private val autoAttemptedAiTrackIds = LinkedHashSet<String>()
-    private var mediaPlayer: MediaPlayer? = null
+    @Volatile private var mediaPlayer: MediaPlayer? = null
     private var fftAnalyzer: RealAudioFftAnalyzer? = null
     private val audioFxController = SpatialAudioFxController()
+    private var wowFlutterJob: Job? = null
     private val shuffleRoundPlanner = ShuffleRoundPlanner()
     private var volumeFadeJob: Job? = null
     private var consecutiveSkipFailures = 0
@@ -211,7 +240,12 @@ object SpatialPlayerRepository {
     private var neteaseTracks: List<TrackItem> = emptyList()
     private var qqTracks: List<TrackItem> = emptyList()
     private var kugouTracks: List<TrackItem> = emptyList()
-    private var activeQueue: List<TrackItem> = emptyList()
+    private var bodianTracks: List<TrackItem> = emptyList()
+    private var fnMusicTracks: List<TrackItem> = emptyList()
+    private var ytmTracks: List<TrackItem> = emptyList()
+    private var lxMusicTracks: List<TrackItem> = emptyList()
+    private val queueLock = Any()
+    @Volatile private var activeQueue: List<TrackItem> = emptyList()
     private val trackOriginTiles = java.util.concurrent.ConcurrentHashMap<String, PlaylistTile>()
 
     private var exploreLoadJob: Job? = null
@@ -224,12 +258,19 @@ object SpatialPlayerRepository {
     private var activeLyricFetchJob: Job? = null
     private var activeLyricSearchJob: Job? = null
     private var activeCoverCacheJob: Job? = null
+    private var searchJob: Job? = null
+    private var autoSkipJob: Job? = null
+    private var localScanJob: Job? = null
+    private var stageConnectJob: Job? = null
+    private var subsonicConnectJob: Job? = null
+    private var fnConnectJob: Job? = null
+    private val nextToastId = AtomicLong(0L)
     private var rawCurrentTrackLyrics: List<LyricLine> = emptyList()
 
-    private var externalClockAnchorPosMs = 0L
-    private var externalClockAnchorWallMs = 0L
+    @Volatile private var externalClockAnchorPosMs = 0L
+    @Volatile private var externalClockAnchorWallMs = 0L
     private var synthFallbackClockMs = 0L
-    private var usingPreparedMediaPlayer = false
+    @Volatile private var usingPreparedMediaPlayer = false
 
     fun init(context: Context) {
         if (initialized) return
@@ -246,10 +287,34 @@ object SpatialPlayerRepository {
         aiThemeCache = aiCache
         visualModStore = modStore
 
+        SpatialCoverCache.registerDynamicHeaderProvider { url ->
+            fnMusicClient.authHeadersForUrl(url, _state.value.fnMusicConfig)
+        }
+
         loadSavedSettings(ctx, registry, library)
 
         val enabledList = registry.enabledSources()
-        val bootSource = enabledList.firstOrNull() ?: MusicSourceType.QQ_MUSIC
+        val savedNetease = netEaseClient.getSavedAccount(ctx)
+        val savedQq = qqClient.getSavedAccount(ctx)
+        val savedKugou = kugouClient.getSavedAccount(ctx)
+        val savedBodian = BodianStandaloneClient.getSavedAccount(ctx)
+        val savedYtm = ytmClient.getSavedAccount(ctx)
+        val bootCheckState = _state.value.copy(
+            neteaseAccount = savedNetease,
+            qqAccount = savedQq,
+            kugouAccount = savedKugou,
+            bodianAccount = savedBodian,
+            youtubeMusicAccount = savedYtm,
+        )
+        val firstLoggedOnline = enabledList.firstOrNull { src ->
+            src != MusicSourceType.LOCAL_DEVICE &&
+                src != MusicSourceType.DEMO_SHOWCASE &&
+                FoliaSourcePluginRegistry.isSourceReady(src, bootCheckState)
+        }
+        val bootSource = firstLoggedOnline
+            ?: enabledList.firstOrNull { it == MusicSourceType.LOCAL_DEVICE }
+            ?: enabledList.firstOrNull()
+            ?: MusicSourceType.LOCAL_DEVICE
 
         _state.update {
             it.copy(
@@ -265,9 +330,11 @@ object SpatialPlayerRepository {
                 customPlaylists = library.getCustomPlaylists(),
                 recentTracks = library.getRecentTracks(),
                 songNotes = library.getAllSongNotesMap(),
-                neteaseAccount = netEaseClient.getSavedAccount(ctx),
-                qqAccount = qqClient.getSavedAccount(ctx),
-                kugouAccount = kugouClient.getSavedAccount(ctx),
+                neteaseAccount = savedNetease,
+                qqAccount = savedQq,
+                kugouAccount = savedKugou,
+                bodianAccount = savedBodian,
+                youtubeMusicAccount = savedYtm,
             )
         }
         registerControlReceiver(ctx)
@@ -282,8 +349,9 @@ object SpatialPlayerRepository {
             val savedSession = withContext(Dispatchers.IO) { library.loadQueueSession() }
             if (savedSession != null && (savedSession.currentTrack != null || savedSession.queue.isNotEmpty())) {
                 if (savedSession.queue.isNotEmpty()) {
-                    activeQueue = savedSession.queue
-                    _state.update { it.copy(queueTracks = savedSession.queue) }
+                    val restoredQueue = savedSession.queue.toList()
+                    synchronized(queueLock) { activeQueue = restoredQueue }
+                    _state.update { it.copy(queueTracks = restoredQueue) }
                 }
                 val restoreTrack = savedSession.currentTrack ?: savedSession.queue.firstOrNull()
                 if (restoreTrack != null && _state.value.currentTrack == null) {
@@ -361,9 +429,10 @@ object SpatialPlayerRepository {
             delay(450L)
             val s = _state.value
             val pos = _telemetry.value.positionMs
+            val queueSnapshot = synchronized(queueLock) { activeQueue.toList() }
             withContext(Dispatchers.IO) {
                 libraryPersistence?.saveQueueSession(
-                    queue = activeQueue,
+                    queue = queueSnapshot,
                     currentTrack = s.currentTrack,
                     positionMs = pos,
                 )
@@ -371,703 +440,37 @@ object SpatialPlayerRepository {
         }
     }
 
-    private fun registerControlReceiver(ctx: Context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val extraUrl = intent?.getStringExtra("stage_url")
-                val extraToken = intent?.getStringExtra("stage_token")
-                val extraProvider = intent?.getStringExtra("stage_provider")
-                if (!extraUrl.isNullOrBlank() || !extraToken.isNullOrBlank() || !extraProvider.isNullOrBlank()) {
-                    val cur = _state.value.stageState
-                    updateStageConfig(
-                        baseUrl = extraUrl ?: cur.baseUrl,
-                        token = extraToken ?: cur.token,
-                        provider = extraProvider ?: cur.remoteProvider,
-                    )
-                }
+    internal fun getSourceRunState(source: MusicSourceType): SourceRunState? =
+        sourceRegistry?.getRunState(source)
 
-                val extraPlayQuery = intent?.getStringExtra("play_query")?.trim()
-                val extraSeekSec = intent?.getIntExtra("seek_sec", -1) ?: -1
-                if (!extraPlayQuery.isNullOrBlank()) {
-                    playRealTrackByQuery(extraPlayQuery, seekSec = extraSeekSec)
-                    return
-                }
+    internal fun getLocalTrackOrNull(index: Int): TrackItem? = localTracks.getOrNull(index)
 
-                val mode = intent?.getStringExtra("mode")?.trim()?.lowercase() ?: return
-                if (mode.isEmpty()) return
-                when {
-                    mode == "stage_connect" -> {
-                        connectToFoliaStage()
-                        return
-                    }
-                    mode == "stage_disconnect" -> {
-                        disconnectFoliaStage()
-                        return
-                    }
-                    mode == "stage_queue" -> {
-                        loadFoliaStageQueue(switchToFoliaSource = true)
-                        return
-                    }
-                    mode == "explore_wall" -> {
-                        setSurfaceMode(StudioSurfaceMode.SPATIAL_EXPLORE_WALL)
-                        return
-                    }
-                    mode == "player_stage" -> {
-                        setSurfaceMode(StudioSurfaceMode.ORIGINAL_PLAYER_STAGE)
-                        return
-                    }
-                    mode == "source_netease" -> {
-                        if (sourceRegistry?.getRunState(MusicSourceType.NETEASE_CLOUD) != SourceRunState.ENABLED) {
-                            installNetEasePlugin()
-                        }
-                        selectSource(MusicSourceType.NETEASE_CLOUD)
-                        return
-                    }
-                    mode == "source_qq" -> {
-                        selectSource(MusicSourceType.QQ_MUSIC)
-                        return
-                    }
-                    mode == "source_local" -> {
-                        selectSource(MusicSourceType.LOCAL_DEVICE)
-                        refreshLocalMusic(silent = false)
-                        return
-                    }
-                    mode == "refresh_local" -> {
-                        refreshLocalMusic(silent = false)
-                        return
-                    }
-                    mode.startsWith("play_local_") -> {
-                        val idx = mode.removePrefix("play_local_").toIntOrNull() ?: 0
-                        localTracks.getOrNull(idx)?.let { track ->
-                            playTrack(track, autoStart = true, morphToStage = true)
-                        }
-                        return
-                    }
-                    mode == "source_kugou" -> {
-                        selectSource(MusicSourceType.KUGOU_MUSIC)
-                        return
-                    }
-                    mode == "source_local" -> {
-                        selectSource(MusicSourceType.LOCAL_DEVICE)
-                        return
-                    }
-                    mode == "source_pc" -> {
-                        selectSource(MusicSourceType.PC_FOLIA_STAGE)
-                        return
-                    }
-                    mode == "source_demo" -> {
-                        selectSource(MusicSourceType.DEMO_SHOWCASE)
-                        return
-                    }
-                    mode == "plugin_install_netease" -> {
-                        installNetEasePlugin()
-                        return
-                    }
-                    mode == "plugin_remove_netease" -> {
-                        uninstallNetEasePlugin()
-                        return
-                    }
-                    mode == "mods_on" -> {
-                        setCommunityModsEnabled(true)
-                        return
-                    }
-                    mode == "mods_off" -> {
-                        setCommunityModsEnabled(false)
-                        return
-                    }
-                    mode == "cat_recommend" -> {
-                        selectExploreCategory(ExploreCategory.RECOMMEND)
-                        return
-                    }
-                    mode == "cat_toplist" -> {
-                        selectExploreCategory(ExploreCategory.TOPLIST)
-                        return
-                    }
-                    mode == "cat_liked" -> {
-                        selectExploreCategory(ExploreCategory.LIKED)
-                        return
-                    }
-                    mode == "cat_pinned" -> {
-                        selectExploreCategory(ExploreCategory.PINNED)
-                        return
-                    }
-                    mode == "cat_recent" -> {
-                        selectExploreCategory(ExploreCategory.RECENT)
-                        return
-                    }
-                    mode == "cat_my" -> {
-                        selectExploreCategory(ExploreCategory.MY_PLAYLISTS)
-                        return
-                    }
-                    mode == "chrome_theme_light" -> {
-                        setChromeThemeMode(ChromeThemeMode.LIGHT_PEARL)
-                        return
-                    }
-                    mode == "chrome_theme_dark" -> {
-                        setChromeThemeMode(ChromeThemeMode.OBSIDIAN_DARK)
-                        return
-                    }
-                    mode == "chrome_theme_auto" -> {
-                        toggleChromeThemeMode()
-                        return
-                    }
-                    mode == "chrome_theme_cycle" -> {
-                        cycleChromeThemeMode()
-                        return
-                    }
-                    mode == "artist_hot" -> {
-                        openArtistHotSongs()
-                        return
-                    }
-                    mode == "create_demo_playlist" -> {
-                        val seed = _state.value.currentTrack ?: demoTracks.firstOrNull()
-                        createCustomPlaylist("空间深夜混编", seed)
-                        return
-                    }
-                    mode == "backup_export" -> {
-                        exportLibraryBackupToDownloads()
-                        return
-                    }
-                    mode == "backup_import" -> {
-                        importLibraryBackupFromDownloads()
-                        return
-                    }
-                    mode == "like_current" -> {
-                        toggleLikeCurrentTrack()
-                        return
-                    }
-                    mode == "pin_expanded" -> {
-                        _state.value.expandedTile?.let { pinTileToDesk(it) }
-                        return
-                    }
-                    mode == "queue_clear" -> {
-                        clearQueue()
-                        return
-                    }
-                    mode == "mute_toggle" -> {
-                        toggleMute()
-                        return
-                    }
-                    mode == "sleep_15" -> {
-                        setSleepTimerMinutes(15)
-                        return
-                    }
-                    mode == "sleep_off" -> {
-                        setSleepTimerMinutes(null)
-                        return
-                    }
-                    mode == "cover_theme_on" -> {
-                        setUseCoverThemeColors(true)
-                        return
-                    }
-                    mode == "cover_theme_off" -> {
-                        setUseCoverThemeColors(false)
-                        return
-                    }
-                    mode == "cover_theme_toggle" -> {
-                        setUseCoverThemeColors(!_state.value.visualConfig.useCoverThemeColors)
-                        return
-                    }
-                    mode == "random_viz_toggle" -> {
-                        setRandomVisualizerPerSong(!_state.value.visualConfig.randomVisualizerPerSong)
-                        return
-                    }
-                    mode == "handwriting_on" -> {
-                        setHandwritingEnabled(true)
-                        return
-                    }
-                    mode == "handwriting_off" -> {
-                        setHandwritingEnabled(false)
-                        return
-                    }
-                    mode == "handwriting_toggle" -> {
-                        setHandwritingEnabled(!_state.value.visualConfig.handwritingEnabled)
-                        return
-                    }
-                    mode == "harmony_on" -> {
-                        setShowHarmonySubtitle(true)
-                        return
-                    }
-                    mode == "harmony_off" -> {
-                        setShowHarmonySubtitle(false)
-                        return
-                    }
-                    mode == "now_playing_card_on" -> {
-                        setShowNowPlayingCard(true)
-                        return
-                    }
-                    mode == "now_playing_card_off" -> {
-                        setShowNowPlayingCard(false)
-                        return
-                    }
-                    mode == "mirror_layout_toggle" -> {
-                        setMirrorLayoutEnabled(!_state.value.visualConfig.mirrorLayoutEnabled)
-                        return
-                    }
-                    mode == "film_post_on" -> {
-                        setFilmPostProcessEnabled(true)
-                        return
-                    }
-                    mode == "film_post_off" -> {
-                        setFilmPostProcessEnabled(false)
-                        return
-                    }
-                    mode == "stage_follow_theme_on" -> {
-                        setStageFollowsChromeTheme(true)
-                        return
-                    }
-                    mode == "stage_follow_theme_off" -> {
-                        setStageFollowsChromeTheme(false)
-                        return
-                    }
-                    mode == "metaphor_flip_on" -> {
-                        setMetaphorFlipPaperInk(true)
-                        return
-                    }
-                    mode == "metaphor_flip_off" -> {
-                        setMetaphorFlipPaperInk(false)
-                        return
-                    }
-                    mode == "sora_blank_on" -> {
-                        setSoraBlank(true)
-                        return
-                    }
-                    mode == "sora_blank_off" -> {
-                        setSoraBlank(false)
-                        return
-                    }
-                    mode == "nomand_orig_on" -> {
-                        setNomandOriginalColors(true)
-                        return
-                    }
-                    mode == "nomand_orig_off" -> {
-                        setNomandOriginalColors(false)
-                        return
-                    }
-                    mode.startsWith("font_style_") -> {
-                        setLyricFontStyle(LyricFontStyle.fromId(mode.removePrefix("font_style_")))
-                        return
-                    }
-                    mode.startsWith("anim_intensity_") -> {
-                        setAnimationIntensity(LyricAnimationIntensity.fromId(mode.removePrefix("anim_intensity_")))
-                        return
-                    }
-                    mode.startsWith("machi_scene_") -> {
-                        setMachiScene(MachiScenePreset.fromId(mode.removePrefix("machi_scene_")))
-                        return
-                    }
-                    mode.startsWith("machi_time_") -> {
-                        setMachiTimeOfDay(MachiTimePreset.fromId(mode.removePrefix("machi_time_")))
-                        return
-                    }
-                    mode.startsWith("machi_weather_") -> {
-                        setMachiWeather(MachiWeatherPreset.fromId(mode.removePrefix("machi_weather_")))
-                        return
-                    }
-                    mode.startsWith("nebbia_scene_") -> {
-                        setNebbiaScene(NebbiaScenePreset.fromId(mode.removePrefix("nebbia_scene_")))
-                        return
-                    }
-                    mode.startsWith("nebbia_appear_") -> {
-                        setNebbiaAppear(NebbiaAppearPreset.fromId(mode.removePrefix("nebbia_appear_")))
-                        return
-                    }
-                    mode.startsWith("nebbia_fade_") -> {
-                        setNebbiaFade(NebbiaFadePreset.fromId(mode.removePrefix("nebbia_fade_")))
-                        return
-                    }
-                    mode.startsWith("cappella_avatar_") -> {
-                        setCappellaAvatarSource(CappellaAvatarSource.fromId(mode.removePrefix("cappella_avatar_")))
-                        return
-                    }
-                    mode.startsWith("tempera_color_") -> {
-                        setTemperaColorMode(TemperaColorMode.fromId(mode.removePrefix("tempera_color_")))
-                        return
-                    }
-                    mode.startsWith("tune_char_") -> {
-                        setTuneCharacter(TuneCharacterPreset.fromId(mode.removePrefix("tune_char_")))
-                        return
-                    }
-                    mode.startsWith("tune_scene_") -> {
-                        setTuneScene(TuneScenePreset.fromId(mode.removePrefix("tune_scene_")))
-                        return
-                    }
-                    mode == "monet_rect" -> {
-                        setMonetPortraitStyle(MonetPortraitStyle.GALLERY_RECT)
-                        return
-                    }
-                    mode == "monet_square" -> {
-                        setMonetPortraitStyle(MonetPortraitStyle.SQUARE)
-                        return
-                    }
-                    mode == "qr_netease" -> {
-                        openQrLogin(QrLoginPlatform.NETEASE)
-                        return
-                    }
-                    mode == "qr_qq" -> {
-                        openQrLogin(QrLoginPlatform.QQ)
-                        return
-                    }
-                    mode == "qr_kugou" -> {
-                        openQrLogin(QrLoginPlatform.KUGOU)
-                        return
-                    }
-                    mode == "qr_close" -> {
-                        closeQrLogin()
-                        return
-                    }
-                    mode == "open_first_tile" -> {
-                        val candidate = _state.value.exploreTiles.firstOrNull { it.trackCount != 1 }
-                            ?: _state.value.exploreTiles.firstOrNull()
-                        if (candidate != null) openPlaylistTile(candidate)
-                        return
-                    }
-                    mode == "close_tile" -> {
-                        closeExpandedTile()
-                        return
-                    }
-                    mode == "wall_feathered" -> {
-                        setBravaisDisplayMode(BravaisDisplayMode.FEATHERED_BORDERLESS)
-                        return
-                    }
-                    mode == "wall_classic" -> {
-                        setBravaisDisplayMode(BravaisDisplayMode.CLASSIC_RECT)
-                        return
-                    }
-                    mode == "poster_tint_on" -> {
-                        setBravaisPosterTintEnabled(true)
-                        return
-                    }
-                    mode == "poster_tint_off" -> {
-                        setBravaisPosterTintEnabled(false)
-                        return
-                    }
-                    mode == "poster_tint_toggle" -> {
-                        toggleBravaisPosterTint()
-                        return
-                    }
-                    mode.startsWith("tile_scale_") -> {
-                        val pct = mode.removePrefix("tile_scale_").toFloatOrNull()
-                        if (pct != null) {
-                            setBravaisTileScale(pct / 100f)
-                        }
-                        return
-                    }
-                    mode.startsWith("wall_backdrop_") -> {
-                        val pct = mode.removePrefix("wall_backdrop_").toFloatOrNull()
-                        if (pct != null) {
-                            setBravaisBackdropOpacity(pct / 100f)
-                        }
-                        return
-                    }
-                    mode == "stage_split_on" -> {
-                        setSpatialLayeredStage(true)
-                        return
-                    }
-                    mode == "stage_split_off" -> {
-                        setSpatialLayeredStage(false)
-                        return
-                    }
-                    mode == "stage_split_toggle" -> {
-                        toggleSpatialLayeredStage()
-                        return
-                    }
-                    mode.startsWith("stage_depth_") -> {
-                        val depth = mode.removePrefix("stage_depth_").toFloatOrNull()
-                        if (depth != null) {
-                            setSpatialStageZDepthDp(depth)
-                        }
-                        return
-                    }
-                    mode == "order_cycle" -> {
-                        cyclePlaybackOrderMode()
-                        return
-                    }
-                    mode == "queue_append_expanded" -> {
-                        val originTile = _state.value.expandedTile
-                        val list = _state.value.expandedTileTracks.ifEmpty {
-                            originTile?.preloadedTracks.orEmpty()
-                        }
-                        if (list.isNotEmpty()) {
-                            appendTracksToQueue(list, originTile?.title ?: "当前歌单", originTile = originTile)
-                        }
-                        return
-                    }
-                    mode == "lyric_offset_plus" -> {
-                        adjustLyricOffset(500L)
-                        return
-                    }
-                    mode == "lyric_offset_minus" -> {
-                        adjustLyricOffset(-500L)
-                        return
-                    }
-                    mode == "lyric_offset_reset" -> {
-                        resetLyricOffset()
-                        return
-                    }
-                    mode == "ai_import_demo" -> {
-                        val cur = _state.value.currentTrack
-                        if (cur != null) {
-                            val demo = AiThemeProtocol.buildDemoShowcaseDualTheme(cur.title)
-                            val raw = AiThemeProtocol.toJsonString(demo, indentSpaces = 0)
-                            importAiThemeJsonForCurrentTrack(raw)
-                        } else {
-                            showTransientBanner("当前暂无曲目，无法导入示例 AI 主题")
-                        }
-                        return
-                    }
-                    mode == "ai_clear_current" -> {
-                        deleteAiThemeForCurrentTrack()
-                        return
-                    }
-                    mode == "ai_toggle_active" -> {
-                        setAiThemeActiveForCurrentTrack(!_state.value.aiThemeActiveForCurrentTrack)
-                        return
-                    }
-                    mode == "settings_tab_ai" -> {
-                        LaunchModeBus.dispatch("settings_tab_ai")
-                        return
-                    }
-                    mode == "folium_install_samples" -> {
-                        installBuiltInFoliumSamples()
-                        return
-                    }
-                    mode == "folium_viz_sample" -> {
-                        selectModVisualizer("mod:${FoliumVisualModStore.SAMPLE_AURORA_ID}:aurora-text")
-                        return
-                    }
-                    mode == "folium_bg_sample" -> {
-                        selectModBackground("mod:${FoliumVisualModStore.SAMPLE_NEBULA_BG_ID}:nebula-ribbon")
-                        return
-                    }
-                    mode == "folium_clear_selection" -> {
-                        selectModVisualizer(null)
-                        selectModBackground(null)
-                        return
-                    }
-                    mode == "folium_toggle_enabled" -> {
-                        setVisualModsEnabled(!_state.value.visualModsEnabled)
-                        return
-                    }
-                    mode == "settings_tab_market" -> {
-                        LaunchModeBus.dispatch("settings_tab_market")
-                        refreshFoliumMarketCatalog(forceNetwork = false)
-                        return
-                    }
-                    mode == "market_refresh" -> {
-                        refreshFoliumMarketCatalog(forceNetwork = true)
-                        return
-                    }
-                    mode == "market_filter_compatible" -> {
-                        setFoliumMarketFilter(FoliumMarketFilter.COMPATIBLE)
-                        return
-                    }
-                    mode == "market_filter_all" -> {
-                        setFoliumMarketFilter(FoliumMarketFilter.ALL)
-                        return
-                    }
-                    mode == "market_install_52hz" -> {
-                        installMarketModByIdAndSelect(
-                            modId = "visualizer52hz",
-                            preferredVisualizerFullId = "mod:visualizer52hz:rings",
-                        )
-                        return
-                    }
-                    mode.startsWith("market_install:") -> {
-                        val modId = mode.removePrefix("market_install:").trim()
-                        if (modId.isNotEmpty()) {
-                            installMarketModByIdAndSelect(
-                                modId = modId,
-                                preferredVisualizerFullId = null,
-                            )
-                        }
-                        return
-                    }
-                    mode.startsWith("folium_select_viz:") -> {
-                        val fullId = mode.removePrefix("folium_select_viz:").trim()
-                        if (fullId.isNotEmpty()) selectModVisualizer(fullId)
-                        return
-                    }
-                    mode.startsWith("folium_select_bg:") -> {
-                        val fullId = mode.removePrefix("folium_select_bg:").trim()
-                        if (fullId.isNotEmpty()) selectModBackground(fullId)
-                        return
-                    }
-                    mode.startsWith("folium_set_param:") -> {
-                        val parts = mode.removePrefix("folium_set_param:").split("|", limit = 3)
-                        if (parts.size == 3) {
-                            setFoliumModParam(parts[0].trim(), parts[1].trim(), parts[2].trim())
-                        }
-                        return
-                    }
-                    mode == "folium_dump_status" -> {
-                        val s = _state.value
-                        val reg = s.foliumRegistry
-                        Log.i("FoliumAudit", "enabled=${s.visualModsEnabled} activeViz=${s.activeModVisualizerId} activeBg=${s.activeModBackgroundId}")
-                        Log.i("FoliumAudit", "installed(${s.installedVisualMods.size}): " + s.installedVisualMods.joinToString(" | ") { "${it.id}(v${it.version},en=${it.enabled},err=${it.errorMessage ?: "ok"})" })
-                        Log.i("FoliumAudit", "visualizers(${reg.visualizers.size}): " + reg.visualizers.joinToString(",") { it.fullId })
-                        Log.i("FoliumAudit", "backgrounds(${reg.backgrounds.size}): " + reg.backgrounds.joinToString(",") { it.fullId })
-                        Log.i("FoliumAudit", "stageLayers(${reg.stageLayers.size}): " + reg.stageLayers.joinToString(",") { it.fullId })
-                        Log.i("FoliumAudit", "tunings(${reg.tunings.size}): " + reg.tunings.joinToString(",") { "${it.fullId}->${it.target}(${it.settings.size})" })
-                        Log.i("FoliumAudit", "modErrors(${reg.modErrors.size}): " + reg.modErrors.entries.joinToString(" | ") { "${it.key}=${it.value}" })
-                        return
-                    }
-                    mode == "wall_finite_on" -> {
-                        setBravaisFiniteWallMode(true)
-                        return
-                    }
-                    mode == "wall_finite_off" -> {
-                        setBravaisFiniteWallMode(false)
-                        return
-                    }
-                    mode == "wall_finite_toggle" -> {
-                        setBravaisFiniteWallMode(!_state.value.bravaisFiniteWallMode)
-                        return
-                    }
-                    mode == "locate_playing" -> {
-                        LaunchModeBus.dispatch("locate_playing")
-                        return
-                    }
-                    mode == "eq_off" -> {
-                        setAudioEqEnabled(false)
-                        return
-                    }
-                    mode.startsWith("eq_preset_") -> {
-                        val preset = AudioEqPreset.fromId(mode.removePrefix("eq_preset_"))
-                        selectAudioEqPreset(preset)
-                        return
-                    }
-                    mode == "speed_125" -> {
-                        setPlaybackSpeed(1.25f)
-                        return
-                    }
-                    mode == "speed_100" -> {
-                        setPlaybackSpeed(1.0f)
-                        return
-                    }
-                    mode == "sleep_stop_after_current" -> {
-                        setSleepTimerStopAfterCurrent(true)
-                        return
-                    }
-                    mode == "monet_desc_always" -> {
-                        setMonetDescriptionMode(MonetDescriptionMode.ALWAYS)
-                        return
-                    }
-                    mode == "monet_desc_auto" -> {
-                        setMonetDescriptionMode(MonetDescriptionMode.AUTO)
-                        return
-                    }
-                    mode == "monet_desc_hidden" -> {
-                        setMonetDescriptionMode(MonetDescriptionMode.HIDDEN)
-                        return
-                    }
-                    mode == "song_note_demo" -> {
-                        val cur = _state.value.currentTrack
-                        if (cur != null) {
-                            saveSongNoteForCurrentTrack("戴上耳机的那一刻，雨夜和初恋的味道一起回来了。", listOf("深夜", "回忆", "经典"))
-                            setShowSongNoteOnMonet(true)
-                        }
-                        return
-                    }
-                    mode == "play_real_classic" -> {
-                        playRealTrackByQuery(
-                            query = null,
-                            preferBilingual = false,
-                            seekSec = extraSeekSec,
-                        )
-                        return
-                    }
-                    mode == "play_real_bilingual" -> {
-                        playRealTrackByQuery(
-                            query = null,
-                            preferBilingual = true,
-                            seekSec = extraSeekSec,
-                        )
-                        return
-                    }
-                    mode == "play_demo_now" -> {
-                        val target = demoTracks.firstOrNull()
-                        if (target != null) {
-                            syncActiveQueue(demoTracks)
-                            playTrack(target, autoStart = true, morphToStage = false)
-                            seekTo(12_000L)
-                        }
-                        return
-                    }
-                    mode.startsWith("viz_") -> {
-                        val vizId = mode.removePrefix("viz_")
-                        setVisualizerMode(FoliaVisualizerMode.fromId(vizId))
-                    }
-                    mode == "bg_latent_both" -> {
-                        setLatentDisplayMode(LatentDisplayMode.BOTH)
-                        return
-                    }
-                    mode == "bg_latent_dithering" -> {
-                        setLatentDisplayMode(LatentDisplayMode.DITHERING)
-                        return
-                    }
-                    mode == "bg_latent_mesh" -> {
-                        setLatentDisplayMode(LatentDisplayMode.MESH)
-                        return
-                    }
-                    mode == "nomand_dither" || mode == "nomand_dithering" -> {
-                        setNomandEffectMode(NomandEffectMode.DITHERING)
-                        return
-                    }
-                    mode == "nomand_glass" || mode == "nomand_fluted_glass" -> {
-                        setNomandEffectMode(NomandEffectMode.FLUTED_GLASS)
-                        return
-                    }
-                    mode == "nomand_paper" || mode == "nomand_paper_texture" -> {
-                        setNomandEffectMode(NomandEffectMode.PAPER_TEXTURE)
-                        return
-                    }
-                    mode == "nomand_halftone" || mode == "nomand_halftone_dots" -> {
-                        setNomandEffectMode(NomandEffectMode.HALFTONE_DOTS)
-                        return
-                    }
-                    mode == "nomand_lens" || mode == "nomand_lens_distortion" -> {
-                        setNomandEffectMode(NomandEffectMode.LENS_DISTORTION)
-                        return
-                    }
-                    mode.startsWith("bg_") -> {
-                        val bgId = mode.removePrefix("bg_")
-                        setBackgroundMode(FoliaBackgroundMode.fromId(bgId))
-                    }
-                    mode == "theme_cycle" -> cycleTheme()
-                    mode == "track_next" -> nextTrack()
-                    mode == "track_prev" -> prevTrack()
-                    mode.startsWith("vibrancy_") -> {
-                        val pct = mode.removePrefix("vibrancy_").toIntOrNull()
-                        if (pct != null) {
-                            updateVisualConfig { it.copy(backgroundVibrancy = (pct / 100f).coerceIn(0.25f, 0.95f)) }
-                        }
-                    }
-                    mode.startsWith("companion_viz_") -> {
-                        selectCompanionVisualizerMode(mode.removePrefix("companion_viz_"))
-                        return
-                    }
-                    mode == "chrome_hide" -> LaunchModeBus.setChromeForceHidden(true)
-                    mode == "chrome_show" -> LaunchModeBus.setChromeForceHidden(false)
-                    mode == "restore_main" || mode == "close_windows" -> {
-                        scope.launch {
-                            if (!LaunchModeBus.isMainStudioMounted.value) {
-                                LaunchModeBus.openMainStudioActivity(appContext)
-                                repeat(24) {
-                                    if (LaunchModeBus.isMainStudioMounted.value) return@repeat
-                                    delay(50L)
-                                }
-                                delay(120L)
-                            }
-                            LaunchModeBus.dispatch("close_companion")
-                        }
-                        return
-                    }
+    internal fun firstDemoTrackOrNull(): TrackItem? = demoTracks.firstOrNull()
+
+    internal fun playDemoShowcaseNow() {
+        val target = demoTracks.firstOrNull() ?: return
+        syncActiveQueue(demoTracks)
+        playTrack(target, autoStart = true, morphToStage = false)
+        seekTo(12_000L)
+    }
+
+    internal fun restoreMainWindowWhenCompanionNotMounted() {
+        scope.launch {
+            if (!LaunchModeBus.isMainStudioMounted.value) {
+                LaunchModeBus.openMainStudioActivity(appContext)
+                repeat(24) {
+                    if (LaunchModeBus.isMainStudioMounted.value) return@repeat
+                    delay(50L)
                 }
-                LaunchModeBus.dispatch(mode)
+                delay(120L)
             }
+            LaunchModeBus.dispatch("close_companion")
         }
-        val filter = IntentFilter("com.example.foliaspatial.CONTROL")
+    }
+
+    private fun registerControlReceiver(ctx: Context) {
+        val receiver = ControlBroadcastRouter.createReceiver(this)
+        val filter = IntentFilter(ControlBroadcastRouter.ACTION_CONTROL)
         val isDebuggable = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val receiverFlag = if (isDebuggable) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED
         ctx.registerReceiver(receiver, filter, receiverFlag)
@@ -1078,7 +481,7 @@ object SpatialPlayerRepository {
         registry: FoliaSourcePluginRegistry,
         @Suppress("UNUSED_PARAMETER") library: UserLibraryPersistence,
     ) {
-        val prefs = ctx.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)
+        val prefs = ctx.getSharedPreferences(VisualConfigPrefsStore.PREFS_NAME, Context.MODE_PRIVATE)
         val savedStageUrl = prefs.getString("stage_url", "http://127.0.0.1:32107") ?: "http://127.0.0.1:32107"
         val isEmulator = android.os.Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
             android.os.Build.PRODUCT.contains("emulator", ignoreCase = true) ||
@@ -1097,72 +500,30 @@ object SpatialPlayerRepository {
         val subUrl = prefs.getString("sub_url", "") ?: ""
         val subUser = prefs.getString("sub_user", "") ?: ""
         val subPass = prefs.getString("sub_pass", "") ?: ""
+        val savedFn = fnMusicClient.loadSavedConfig(ctx)
+        val savedLx = lxScriptStore.loadConfig(ctx)
+        val ytmGuest = prefs.getBoolean("ytm_guest_enabled", false)
 
-        // Auto-promote already-configured NAS or PC Stage sources unless explicitly toggled by user
+        // Auto-promote already-configured NAS, PC Stage, FnMusic, or LX Music sources unless explicitly toggled by user
         if (stageToken.isNotBlank()) {
             registry.promoteSourceIfConfigured(MusicSourceType.PC_FOLIA_STAGE)
         }
         if (subUrl.isNotBlank()) {
             registry.promoteSourceIfConfigured(MusicSourceType.NAVIDROME_SUBSONIC)
         }
+        if (savedFn.connected) {
+            registry.promoteSourceIfConfigured(MusicSourceType.FN_MUSIC)
+        }
+        if (savedLx.connected) {
+            registry.promoteSourceIfConfigured(MusicSourceType.LX_MUSIC)
+        }
 
-        val savedLayeredStage = prefs.getBoolean("spatial_layered_stage", true)
-        val savedStageDepthDp = prefs.getFloat("spatial_stage_z_depth_v2_dp", DEFAULT_STAGE_Z_DEPTH_DP)
-            .coerceIn(MIN_STAGE_Z_DEPTH_DP, MAX_STAGE_Z_DEPTH_DP)
         val savedOrderMode = runCatching {
             PlaybackOrderMode.valueOf(
                 prefs.getString("playback_order_mode", PlaybackOrderMode.SEQUENTIAL.name)
                     ?: PlaybackOrderMode.SEQUENTIAL.name,
             )
         }.getOrDefault(PlaybackOrderMode.SEQUENTIAL)
-        val savedLatentDisplay = LatentDisplayMode.fromId(prefs.getString("latent_display_mode", "both"))
-        val savedNomandEffect = NomandEffectMode.fromId(prefs.getString("nomand_effect_mode", "dithering"))
-        val savedChromeTheme = ChromeThemeMode.fromId(prefs.getString("chrome_theme_mode", ChromeThemeMode.LIGHT_PEARL.id))
-        val savedStageFollowsChrome = prefs.getBoolean("stage_follows_chrome_theme", true)
-        val savedNomandOriginalColors = prefs.getBoolean("nomand_original_colors", false)
-        val savedSoraBlank = prefs.getBoolean("sora_blank", false)
-        val savedLyricFontStyle = LyricFontStyle.fromId(prefs.getString("viz_lyric_font_style", "serif"))
-        val savedAnimationIntensity = LyricAnimationIntensity.fromId(prefs.getString("viz_animation_intensity", "normal"))
-        val savedShowTranslation = prefs.getBoolean("show_translation", true)
-        val savedShowPhonetic = prefs.getBoolean("show_phonetic", true)
-        val savedShowHarmony = prefs.getBoolean("show_harmony_subtitle", true)
-        val savedShowNowPlayingCard = prefs.getBoolean("show_now_playing_card", true)
-        val savedFilterCredits = prefs.getBoolean("filter_lyric_credits", true)
-        val savedUseCoverTheme = prefs.getBoolean("use_cover_theme_colors", true)
-        val savedRandomViz = prefs.getBoolean("random_visualizer_per_song", false)
-        val savedHandwriting = prefs.getBoolean("viz_handwriting_enabled", false)
-        val savedMirrorLayout = prefs.getBoolean("viz_mirror_layout_enabled", false)
-        val savedPendoloHub = prefs.getBoolean("viz_pendolo_hub_view", false)
-        val savedFilmPost = prefs.getBoolean("viz_film_post_process", false)
-        val savedMetaphorNeg = prefs.getBoolean("viz_metaphor_negative", true)
-        val savedMetaphorFlip = prefs.getBoolean("viz_metaphor_flip_paper_ink", false)
-        val savedMetaphorTransitions = prefs.getBoolean("viz_metaphor_transitions", true)
-        val savedMachiScene = MachiScenePreset.fromId(prefs.getString("viz_machi_scene", "auto"))
-        val savedMachiTime = MachiTimePreset.fromId(prefs.getString("viz_machi_time", "auto"))
-        val savedMachiWeather = MachiWeatherPreset.fromId(prefs.getString("viz_machi_weather", "rain"))
-        val savedMachiMotion = prefs.getBoolean("viz_machi_motion", true)
-        val savedNebbiaScene = NebbiaScenePreset.fromId(prefs.getString("viz_nebbia_scene", "night"))
-        val savedNebbiaAppear = NebbiaAppearPreset.fromId(prefs.getString("viz_nebbia_appear", "auto"))
-        val savedNebbiaFade = NebbiaFadePreset.fromId(prefs.getString("viz_nebbia_fade", "fog"))
-        val savedTuneScene = TuneScenePreset.fromId(prefs.getString("viz_tune_scene", "auto"))
-        val savedTuneCharacter = TuneCharacterPreset.fromId(prefs.getString("viz_tune_character", "folia"))
-        val savedTiltColor = TiltColorPreset.fromId(prefs.getString("viz_tilt_color", "default"))
-        val savedHanabiColor = HanabiColorPreset.fromId(prefs.getString("viz_hanabi_color", "mixed"))
-        val savedLumiereTrails = prefs.getBoolean("viz_lumiere_trails", true)
-        val savedLumiereColorMix = LumiereColorMixPreset.fromId(prefs.getString("viz_lumiere_color_mix", "balanced"))
-        val savedCappellaAvatar = CappellaAvatarSource.fromId(prefs.getString("viz_cappella_avatar", "cover"))
-        val savedCappellaEmoji = prefs.getBoolean("viz_cappella_emoji", true)
-        val savedTemperaColor = TemperaColorMode.fromId(prefs.getString("viz_tempera_color", "duo"))
-        val savedTemperaWholeLine = prefs.getBoolean("viz_tempera_whole_line", false)
-        val savedFumeTracking = FumeTrackingMode.fromId(prefs.getString("viz_fume_tracking", "smooth"))
-        val savedFumePrintMarks = prefs.getBoolean("viz_fume_print_marks", true)
-        val savedCladdaghAxis = prefs.getBoolean("viz_claddagh_axis_line", true)
-        val savedClassicRotation = prefs.getBoolean("viz_classic_word_rotation", true)
-        val savedPartitaGuides = prefs.getBoolean("viz_partita_guide_lines", true)
-        val savedSonnetGuide = prefs.getBoolean("viz_sonnet_guide", false)
-        val savedMonetPortraitStyle = MonetPortraitStyle.fromId(prefs.getString("viz_monet_portrait_style", "rectangular"))
-        val savedMonetShowPortrait = prefs.getBoolean("viz_monet_show_portrait", true)
-        val savedMonetAudioVis = MonetAudioVisPreset.fromId(prefs.getString("viz_monet_audio_vis", "off"))
         val savedVolume = prefs.getFloat("app_volume", 1.0f).coerceIn(0f, 1f)
         val savedMuted = prefs.getBoolean("app_muted", false)
         val savedQuality = OnlineAudioQuality.fromId(prefs.getString("online_audio_quality", "exhigh"))
@@ -1171,8 +532,13 @@ object SpatialPlayerRepository {
         val savedPosterTint = prefs.getBoolean("bravais_poster_tint_enabled", true)
         val savedBackdropOpacity = prefs.getFloat("bravais_backdrop_opacity", DEFAULT_BRAVAIS_BACKDROP_OPACITY)
             .coerceIn(0f, 1f)
-        val savedCompanionMode = prefs.getString("companion_mode_id", "classic") ?: "classic"
-        LaunchModeBus.setCompanionMode(savedCompanionMode)
+        val loadedVisualConfig = VisualConfigPrefsStore.loadVisualConfig(prefs)
+        val initialCompanionMode = VisualConfigPrefsStore.loadCompanionFallbackMode(
+            prefs = prefs,
+            mainMode = loadedVisualConfig.visualizerMode,
+        )
+        lastCompanionCompatibleMode = initialCompanionMode
+        LaunchModeBus.setCompanionMode(initialCompanionMode.id)
         val savedAiProtocol = AiProviderProtocol.fromId(prefs.getString("ai_protocol", AiProviderProtocol.OPENAI_COMPATIBLE.id))
         val savedAiPresetId = prefs.getString("ai_preset_id", AiProviderPreset.DEEPSEEK.id) ?: AiProviderPreset.DEEPSEEK.id
         val savedAiUrl = prefs.getString("ai_api_url", AiProviderPreset.DEEPSEEK.baseUrl) ?: AiProviderPreset.DEEPSEEK.baseUrl
@@ -1183,31 +549,21 @@ object SpatialPlayerRepository {
         val savedVisualModsEnabled = prefs.getBoolean("visual_mods_enabled", false)
         val savedModVizId = prefs.getString("active_mod_visualizer_id", null)?.takeIf { it.isNotBlank() }
         val savedModBgId = prefs.getString("active_mod_background_id", null)?.takeIf { it.isNotBlank() }
+        val savedModPerfMode = FoliumModPerformanceMode.fromId(
+            prefs.getString("folium_mod_perf_mode", FoliumModPerformanceMode.BALANCED.id),
+        )
+        val savedLastOptimizedModPerf = FoliumModPerformanceMode.fromId(
+            prefs.getString("folium_mod_perf_last_optimized", FoliumModPerformanceMode.BALANCED.id),
+        ).takeIf { it.isOptimized } ?: FoliumModPerformanceMode.BALANCED
+        lastOptimizedModPerfMode = savedLastOptimizedModPerf
         val installedMods = visualModStore?.listInstalledMods().orEmpty()
         val loadedModParams = visualModStore?.getAllParams().orEmpty()
-        val savedFiniteWall = prefs.getBoolean("bravais_finite_wall_mode", false)
+        val loadedModSurfaceOverrides = visualModStore?.getSurfaceOverrides().orEmpty()
         val savedPlaybackFade = prefs.getBoolean("playback_fade_enabled", true)
         val savedShuffleNoRepeat = prefs.getBoolean("shuffle_round_no_repeat", true)
         val savedAutoSkip = prefs.getBoolean("auto_skip_unplayable", true)
         val savedSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f)
-        val savedMonetDescMode = MonetDescriptionMode.fromId(prefs.getString("viz_monet_desc_mode", "auto"))
-        val savedShowNoteOnMonet = prefs.getBoolean("viz_show_note_on_monet", false)
-        val savedEqEnabled = prefs.getBoolean("audio_eq_enabled", false)
-        val savedEqPreset = AudioEqPreset.fromId(prefs.getString("audio_eq_preset", AudioEqPreset.FLAT.id))
-        val savedEqBands = prefs.getString("audio_eq_bands_db", "0,0,0,0,0")
-            ?.split(",")
-            ?.mapNotNull { it.trim().toIntOrNull()?.coerceIn(-12, 12) }
-            ?.takeIf { it.size == 5 }
-            ?: savedEqPreset.bandGainsDb
-        val savedEqBass = prefs.getInt("audio_eq_bass_boost", savedEqPreset.bassBoostStrength).coerceIn(0, 1000)
-        val savedEqLoudness = prefs.getInt("audio_eq_loudness", savedEqPreset.loudnessGainMb).coerceIn(0, 1000)
-        val loadedEqState = AudioEqState(
-            enabled = savedEqEnabled,
-            preset = savedEqPreset,
-            bandGainsDb = savedEqBands,
-            bassBoostStrength = savedEqBass,
-            loudnessGainMb = savedEqLoudness,
-        )
+        val loadedEqState = AudioEqPrefsStore.load(prefs)
         val loadedAiSettings = AiThemeSettings(
             protocol = savedAiProtocol,
             presetId = savedAiPresetId,
@@ -1235,73 +591,26 @@ object SpatialPlayerRepository {
                 activeModVisualizerId = if (savedVisualModsEnabled) savedModVizId else null,
                 activeModBackgroundId = if (savedVisualModsEnabled) savedModBgId else null,
                 foliumModParams = loadedModParams,
-                bravaisFiniteWallMode = savedFiniteWall,
+                foliumModSurfaceOverrides = loadedModSurfaceOverrides,
+                foliumModPerformanceMode = savedModPerfMode,
+                // Always start cold launches with 有限墙模式 OFF (user toggles via top bar / collection bar).
+                bravaisFiniteWallMode = false,
                 playbackFadeEnabled = savedPlaybackFade,
                 shuffleRoundNoRepeat = savedShuffleNoRepeat,
                 autoSkipUnplayable = savedAutoSkip,
                 playbackSpeed = savedSpeed,
                 audioEqState = loadedEqState,
                 songNotes = library.getAllSongNotesMap(),
-                visualConfig = it.visualConfig.copy(
-                    chromeThemeMode = savedChromeTheme,
-                    stageFollowsChromeTheme = savedStageFollowsChrome,
-                    spatialLayeredStage = savedLayeredStage,
-                    zDepthDp = savedStageDepthDp,
-                    latentDisplayMode = savedLatentDisplay,
-                    nomandEffectMode = savedNomandEffect,
-                    nomandOriginalColors = savedNomandOriginalColors,
-                    soraBlank = savedSoraBlank,
-                    lyricFontStyle = savedLyricFontStyle,
-                    animationIntensity = savedAnimationIntensity,
-                    showTranslation = savedShowTranslation,
-                    showPhonetic = savedShowPhonetic,
-                    showHarmonySubtitle = savedShowHarmony,
-                    showNowPlayingCard = savedShowNowPlayingCard,
-                    filterLyricCredits = savedFilterCredits,
-                    useCoverThemeColors = savedUseCoverTheme,
-                    randomVisualizerPerSong = savedRandomViz,
-                    handwritingEnabled = savedHandwriting,
-                    mirrorLayoutEnabled = savedMirrorLayout,
-                    pendoloHubView = savedPendoloHub,
-                    filmPostProcessEnabled = savedFilmPost,
-                    metaphorNegative = savedMetaphorNeg,
-                    metaphorFlipPaperInk = savedMetaphorFlip,
-                    metaphorTransitionsEnabled = savedMetaphorTransitions,
-                    machiScene = savedMachiScene,
-                    machiTimeOfDay = savedMachiTime,
-                    machiWeather = savedMachiWeather,
-                    machiMotionEnabled = savedMachiMotion,
-                    nebbiaScene = savedNebbiaScene,
-                    nebbiaAppear = savedNebbiaAppear,
-                    nebbiaFade = savedNebbiaFade,
-                    tuneScene = savedTuneScene,
-                    tuneCharacter = savedTuneCharacter,
-                    tiltColorPreset = savedTiltColor,
-                    hanabiColorPreset = savedHanabiColor,
-                    lumiereTrailsEnabled = savedLumiereTrails,
-                    lumiereColorMix = savedLumiereColorMix,
-                    cappellaAvatarSource = savedCappellaAvatar,
-                    cappellaShowEmoji = savedCappellaEmoji,
-                    temperaColorMode = savedTemperaColor,
-                    temperaWholeLine = savedTemperaWholeLine,
-                    fumeTrackingMode = savedFumeTracking,
-                    fumeShowPrintMarks = savedFumePrintMarks,
-                    claddaghShowAxisLine = savedCladdaghAxis,
-                    classicWordRotation = savedClassicRotation,
-                    partitaShowGuideLines = savedPartitaGuides,
-                    sonnetShowGuide = savedSonnetGuide,
-                    monetPortraitStyle = savedMonetPortraitStyle,
-                    monetShowPortrait = savedMonetShowPortrait,
-                    monetAudioVis = savedMonetAudioVis,
-                    monetDescriptionMode = savedMonetDescMode,
-                    showSongNoteOnMonet = savedShowNoteOnMonet,
-                ),
+                visualConfig = loadedVisualConfig,
                 stageState = it.stageState.copy(
                     baseUrl = stageUrl,
                     token = stageToken,
                     remoteProvider = stageProvider,
                 ),
                 subsonicConfig = it.subsonicConfig.copy(serverUrl = subUrl, username = subUser, password = subPass),
+                ytmGuestEnabled = ytmGuest,
+                fnMusicConfig = savedFn,
+                lxMusicConfig = savedLx,
             )
         }
     }
@@ -1356,13 +665,14 @@ object SpatialPlayerRepository {
                 }
 
                 emittedPausedForTrack = null
+                val mp = mediaPlayer
                 val pos = when {
                     s.isExternalStageDriven -> {
                         (externalClockAnchorPosMs + (now - externalClockAnchorWallMs)).coerceIn(0L, dur)
                     }
-                    usingPreparedMediaPlayer && mediaPlayer != null -> {
+                    usingPreparedMediaPlayer && mp != null -> {
                         runCatching {
-                            mediaPlayer!!.currentPosition.toLong().coerceIn(0L, dur)
+                            mp.currentPosition.toLong().coerceIn(0L, dur)
                         }.getOrDefault(_telemetry.value.positionMs)
                     }
                     track != null &&
@@ -1387,7 +697,8 @@ object SpatialPlayerRepository {
                 // Periodically persist playback position every 12s during active playback
                 if (now - lastQueueAutoSaveWall >= 12_000L && track != null) {
                     lastQueueAutoSaveWall = now
-                    libraryPersistence?.saveQueueSession(activeQueue, track, pos)
+                    val queueSnapshot = synchronized(queueLock) { activeQueue.toList() }
+                    libraryPersistence?.saveQueueSession(queueSnapshot, track, pos)
                 }
 
                 val hasActiveVisualizer = s.surfaceMode == StudioSurfaceMode.ORIGINAL_PLAYER_STAGE ||
@@ -1442,13 +753,36 @@ object SpatialPlayerRepository {
         _state.update { it.copy(surfaceMode = mode) }
     }
 
+    private fun recomputeStatusBanner(state: PlayerUiState): PlayerUiState {
+        val resolved = state.transientToast?.message?.takeIf { it.isNotBlank() }
+            ?: state.playbackNotice?.message?.takeIf { it.isNotBlank() }
+            ?: state.exploreEmptyNotice?.takeIf { it.isNotBlank() }
+        return if (state.statusBanner == resolved) state else state.copy(statusBanner = resolved)
+    }
+
+    internal fun setPlaybackNotice(notice: PlaybackNotice?) {
+        _state.update { s ->
+            recomputeStatusBanner(s.copy(playbackNotice = notice))
+        }
+    }
+
     internal fun showTransientBanner(message: String, durationMs: Long = 3200L) {
+        val clean = message.trim()
+        if (clean.isEmpty()) return
+        val toastId = nextToastId.incrementAndGet()
+        val toast = ToastNotice(id = toastId, message = clean, durationMs = durationMs)
         bannerAutoClearJob?.cancel()
-        _state.update { it.copy(statusBanner = message) }
+        _state.update { s ->
+            recomputeStatusBanner(s.copy(transientToast = toast))
+        }
         bannerAutoClearJob = scope.launch {
             delay(durationMs)
             _state.update { cur ->
-                if (cur.statusBanner == message) cur.copy(statusBanner = null) else cur
+                if (cur.transientToast?.id == toastId) {
+                    recomputeStatusBanner(cur.copy(transientToast = null))
+                } else {
+                    cur
+                }
             }
         }
     }
@@ -1515,6 +849,38 @@ object SpatialPlayerRepository {
                 }
                 kugouTracks = emptyList()
             }
+            MusicSourceType.BODIAN_MUSIC -> {
+                if (ctx != null) {
+                    BodianStandaloneClient.logout(ctx)
+                    _state.update { it.copy(bodianAccount = BodianStandaloneClient.getSavedAccount(ctx)) }
+                }
+                bodianTracks = emptyList()
+            }
+            MusicSourceType.YOUTUBE_MUSIC -> {
+                if (ctx != null) {
+                    val acc = ytmClient.logout(ctx)
+                    ctx.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE).edit()
+                        .putBoolean("ytm_guest_enabled", false)
+                        .apply()
+                    _state.update { it.copy(youtubeMusicAccount = acc, ytmGuestEnabled = false) }
+                }
+                ytmTracks = emptyList()
+            }
+            MusicSourceType.FN_MUSIC -> {
+                disconnectFnMusic()
+            }
+            MusicSourceType.LX_MUSIC -> {
+                if (ctx != null) {
+                    val scripts = lxScriptStore.loadConfig(ctx).scripts
+                    var latestCfg = _state.value.lxMusicConfig
+                    for (script in scripts) {
+                        latestCfg = lxScriptStore.removeScript(ctx, script.id)
+                    }
+                    lxSandbox.reset()
+                    _state.update { it.copy(lxMusicConfig = latestCfg) }
+                }
+                lxMusicTracks = emptyList()
+            }
             MusicSourceType.NETEASE_CLOUD -> {
                 if (ctx != null) {
                     val acc = netEaseClient.logout(ctx)
@@ -1561,6 +927,7 @@ object SpatialPlayerRepository {
         mediaPlayer?.let { mp ->
             runCatching { mp.setVolume(vol, vol) }
         }
+        syncAudioFxPlaybackRuntime()
     }
 
     fun setAppVolume(volume: Float) {
@@ -1584,12 +951,37 @@ object SpatialPlayerRepository {
         showTransientBanner(if (nextMuted) "已静音" else "已恢复音量 ${(state.value.appVolume * 100).roundToInt()}%")
     }
 
-    fun setAudioQuality(quality: OnlineAudioQuality) {
+    fun setAudioQuality(quality: OnlineAudioQuality, reloadCurrentIfOnline: Boolean = true) {
+        val prevQuality = _state.value.audioQuality
         appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
             ?.putString("online_audio_quality", quality.id)
             ?.apply()
         _state.update { it.copy(audioQuality = quality) }
-        showTransientBanner("在线默认音质：${quality.displayName}")
+
+        val curState = _state.value
+        val curTrack = curState.currentTrack
+        val reloadTrack = curTrack?.takeIf { track ->
+            reloadCurrentIfOnline &&
+                prevQuality != quality &&
+                !curState.isExternalStageDriven &&
+                track.audioPath == null &&
+                FoliaSourcePluginRegistry.descriptorFor(track.sourceType).supportsOnlineQualityReload
+        }
+
+        if (reloadTrack != null) {
+            val resumePosMs = sampleExactPlaybackPositionMs()
+            val wasPlaying = curState.isPlaying
+            showTransientBanner("已切换为 ${quality.displayName}，正在原地重载…")
+            playTrack(
+                track = reloadTrack.copy(audioUrl = null),
+                autoStart = wasPlaying,
+                morphToStage = false,
+                recordHistory = false,
+                initialPositionMs = resumePosMs,
+            )
+        } else {
+            showTransientBanner("在线默认音质：${quality.displayName}")
+        }
     }
 
     fun setSleepTimerMinutes(minutes: Int?) {
@@ -1616,17 +1008,13 @@ object SpatialPlayerRepository {
     }
 
     fun setUseCoverThemeColors(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("use_cover_theme_colors", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_USE_COVER_THEME_COLORS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(useCoverThemeColors = enabled)) }
         showTransientBanner(if (enabled) "歌词配色：自动跟随专辑封面" else "歌词配色：使用固定色调预设")
     }
 
     fun setRandomVisualizerPerSong(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("random_visualizer_per_song", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_RANDOM_VISUALIZER_PER_SONG, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(randomVisualizerPerSong = enabled)) }
         showTransientBanner(if (enabled) "切歌随机词效：已开启" else "切歌随机词效：已关闭")
     }
@@ -1724,9 +1112,7 @@ object SpatialPlayerRepository {
     }
 
     fun setSpatialLayeredStage(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("spatial_layered_stage", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SPATIAL_LAYERED_STAGE, enabled)
         _state.update {
             it.copy(visualConfig = it.visualConfig.copy(spatialLayeredStage = enabled))
         }
@@ -1738,18 +1124,14 @@ object SpatialPlayerRepository {
 
     fun setSpatialStageZDepthDp(depthDp: Float) {
         val clamped = depthDp.coerceIn(MIN_STAGE_Z_DEPTH_DP, MAX_STAGE_Z_DEPTH_DP)
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putFloat("spatial_stage_z_depth_v2_dp", clamped)
-            ?.apply()
+        VisualConfigPrefsStore.putFloat(appContext, VisualConfigPrefsStore.KEY_SPATIAL_STAGE_Z_DEPTH_DP, clamped)
         _state.update {
             it.copy(visualConfig = it.visualConfig.copy(zDepthDp = clamped))
         }
     }
 
     fun setLatentDisplayMode(mode: LatentDisplayMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("latent_display_mode", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_LATENT_DISPLAY_MODE, mode.id)
         _state.update {
             it.copy(
                 visualConfig = it.visualConfig.copy(
@@ -1762,9 +1144,7 @@ object SpatialPlayerRepository {
     }
 
     fun setNomandEffectMode(mode: NomandEffectMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("nomand_effect_mode", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_NOMAND_EFFECT_MODE, mode.id)
         _state.update {
             it.copy(
                 visualConfig = it.visualConfig.copy(
@@ -1776,17 +1156,91 @@ object SpatialPlayerRepository {
         showTransientBanner("漫游特效：${mode.displayName}")
     }
 
+    private var lastCompanionCompatibleMode: FoliaVisualizerMode = FoliaVisualizerMode.LUMIERE
+    @Volatile
+    private var pendingStageTransitionNotice: String? = null
+
     fun selectCompanionVisualizerMode(modeId: String) {
         val cleaned = modeId.trim().lowercase()
-        if (FoliaVisualizerMode.entries.none { it.id == cleaned }) return
-        LaunchModeBus.setCompanionMode(cleaned)
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("companion_mode_id", cleaned)
-            ?.remove("active_mod_visualizer_id")
-            ?.apply()
-        if (_state.value.activeModVisualizerId != null) {
-            _state.update { it.copy(activeModVisualizerId = null) }
+        val requested = FoliaVisualizerMode.entries.firstOrNull { it.id == cleaned } ?: return
+        if (!requested.supportsCompanionWindow) {
+            val fallback = lastCompanionCompatibleMode.takeIf { it.supportsCompanionWindow }
+                ?: FoliaVisualizerMode.LUMIERE
+            LaunchModeBus.setCompanionMode(fallback.id)
+            VisualConfigPrefsStore.saveVisualizerModeSelection(
+                context = appContext,
+                mode = fallback,
+                activeModVisualizerId = null,
+            )
+            _state.update {
+                it.copy(
+                    activeModVisualizerId = null,
+                    visualConfig = it.visualConfig.copy(visualizerMode = fallback),
+                )
+            }
+            showTransientBanner("${requested.displayName} 样式不兼容当前舞台，已切换为 ${fallback.displayName}", durationMs = 4200L)
+            return
         }
+        lastCompanionCompatibleMode = requested
+        LaunchModeBus.setCompanionMode(requested.id)
+        VisualConfigPrefsStore.saveVisualizerModeSelection(
+            context = appContext,
+            mode = requested,
+            activeModVisualizerId = null,
+        )
+        _state.update {
+            it.copy(
+                activeModVisualizerId = null,
+                visualConfig = it.visualConfig.copy(visualizerMode = requested),
+            )
+        }
+    }
+
+    fun syncVisualizerForStageTransition(
+        targetSurface: VisualizerStageSurface,
+        deferNoticeUntilMounted: Boolean = false,
+    ) {
+        val cur = _state.value
+        val decision = resolveVisualizerForSurface(
+            targetSurface = targetSurface,
+            currentBuiltInMode = cur.visualConfig.visualizerMode,
+            visualModsEnabled = cur.visualModsEnabled,
+            activeModVisualizerId = cur.activeModVisualizerId,
+            registeredVisualizers = cur.foliumRegistry.visualizers,
+            installedVisualMods = cur.installedVisualMods,
+            surfaceOverrides = cur.foliumModSurfaceOverrides,
+            lastCompanionCompatibleMode = lastCompanionCompatibleMode,
+        )
+        if (decision.targetBuiltInMode.supportsCompanionWindow) {
+            lastCompanionCompatibleMode = decision.targetBuiltInMode
+            LaunchModeBus.setCompanionMode(decision.targetBuiltInMode.id)
+        }
+        VisualConfigPrefsStore.saveVisualizerModeSelection(
+            context = appContext,
+            mode = decision.targetBuiltInMode,
+            activeModVisualizerId = decision.targetModVisualizerId,
+        )
+        _state.update {
+            it.copy(
+                activeModVisualizerId = decision.targetModVisualizerId,
+                visualConfig = it.visualConfig.copy(visualizerMode = decision.targetBuiltInMode),
+            )
+        }
+        val notice = decision.fallbackNotice
+        if (notice != null) {
+            if (deferNoticeUntilMounted) {
+                pendingStageTransitionNotice = notice
+            } else {
+                pendingStageTransitionNotice = null
+                showTransientBanner(notice, durationMs = 4200L)
+            }
+        }
+    }
+
+    fun flushPendingStageTransitionNotice() {
+        val notice = pendingStageTransitionNotice ?: return
+        pendingStageTransitionNotice = null
+        showTransientBanner(notice, durationMs = 4200L)
     }
 
     fun cyclePlaybackOrderMode() {
@@ -1801,8 +1255,11 @@ object SpatialPlayerRepository {
     // --- Queue Management ---
 
     private fun syncActiveQueue(tracks: List<TrackItem>) {
-        activeQueue = tracks
-        _state.update { it.copy(queueTracks = tracks) }
+        val snapshot = tracks.toList()
+        synchronized(queueLock) {
+            activeQueue = snapshot
+        }
+        _state.update { it.copy(queueTracks = snapshot) }
         scheduleSaveQueueSession()
     }
 
@@ -1921,10 +1378,16 @@ object SpatialPlayerRepository {
     }
 
     fun selectSource(source: MusicSourceType) {
+        searchJob?.cancel()
+        searchJob = null
         val list = when (source) {
             MusicSourceType.NETEASE_CLOUD -> neteaseTracks
             MusicSourceType.QQ_MUSIC -> qqTracks
             MusicSourceType.KUGOU_MUSIC -> kugouTracks
+            MusicSourceType.BODIAN_MUSIC -> bodianTracks
+            MusicSourceType.YOUTUBE_MUSIC -> ytmTracks
+            MusicSourceType.FN_MUSIC -> fnMusicTracks
+            MusicSourceType.LX_MUSIC -> lxMusicTracks
             MusicSourceType.DEMO_SHOWCASE -> demoTracks
             MusicSourceType.PC_FOLIA_STAGE -> remoteSearchTracks
             MusicSourceType.NAVIDROME_SUBSONIC -> subsonicTracks
@@ -1936,17 +1399,20 @@ object SpatialPlayerRepository {
             _state.value.exploreCategory
         }
         _state.update {
-            it.copy(
-                currentSource = source,
-                exploreCategory = resetCat,
-                exploreTiles = emptyList(),
-                isLoadingExplore = true,
-                tracks = list,
-                searchQuery = "",
-                searchResults = emptyList(),
-                expandedTile = null,
-                expandedTileTracks = emptyList(),
-                statusBanner = clearIfEmptySourceBanner(it.statusBanner),
+            recomputeStatusBanner(
+                it.copy(
+                    currentSource = source,
+                    exploreCategory = resetCat,
+                    exploreTiles = emptyList(),
+                    isLoadingExplore = true,
+                    isSearching = false,
+                    tracks = list,
+                    searchQuery = "",
+                    searchResults = emptyList(),
+                    expandedTile = null,
+                    expandedTileTracks = emptyList(),
+                    exploreEmptyNotice = null,
+                ),
             )
         }
         if (source == MusicSourceType.LOCAL_DEVICE && localTracks.isEmpty()) {
@@ -1954,13 +1420,6 @@ object SpatialPlayerRepository {
         }
         loadExploreWall(source, resetCat)
     }
-
-    private fun clearIfEmptySourceBanner(current: String?): String? =
-        if (current != null && (current in EMPTY_SOURCE_BANNERS || current.contains("已展示本地精选"))) {
-            null
-        } else {
-            current
-        }
 
     private fun resolveEmptyWallMessage(
         ctx: Context,
@@ -1996,6 +1455,22 @@ object SpatialPlayerRepository {
                 }
             }
             MusicSourceType.KUGOU_MUSIC -> EMPTY_BANNER_NO_PLAYLISTS
+            MusicSourceType.BODIAN_MUSIC -> {
+                if (category == ExploreCategory.MY_PLAYLISTS && !BodianStandaloneClient.getSavedAccount(ctx).loggedIn) {
+                    EMPTY_BANNER_BODIAN_LOGIN
+                } else {
+                    EMPTY_BANNER_NO_PLAYLISTS
+                }
+            }
+            MusicSourceType.YOUTUBE_MUSIC -> EMPTY_BANNER_YTM_EMPTY
+            MusicSourceType.FN_MUSIC -> {
+                if (!_state.value.fnMusicConfig.connected) EMPTY_BANNER_FN_UNCONFIGURED
+                else EMPTY_BANNER_FN_EMPTY
+            }
+            MusicSourceType.LX_MUSIC -> {
+                if (!_state.value.lxMusicConfig.connected) EMPTY_BANNER_LX_UNCONFIGURED
+                else EMPTY_BANNER_LX_EMPTY
+            }
             MusicSourceType.DEMO_SHOWCASE -> EMPTY_BANNER_NO_PLAYLISTS
         }
     }
@@ -2069,11 +1544,13 @@ object SpatialPlayerRepository {
                         customSubtitle = "${liked.size} 首跨源收藏",
                     )
                     _state.update {
-                        it.copy(
-                            exploreTiles = tiles,
-                            tracks = liked,
-                            isLoadingExplore = false,
-                            statusBanner = if (tiles.isEmpty()) EMPTY_BANNER_LIKED else clearIfEmptySourceBanner(it.statusBanner),
+                        recomputeStatusBanner(
+                            it.copy(
+                                exploreTiles = tiles,
+                                tracks = liked,
+                                isLoadingExplore = false,
+                                exploreEmptyNotice = if (tiles.isEmpty()) EMPTY_BANNER_LIKED else null,
+                            ),
                         )
                     }
                     return@launch
@@ -2082,10 +1559,12 @@ object SpatialPlayerRepository {
                     val customTiles = libraryPersistence?.getCustomPlaylists().orEmpty().map { it.toPlaylistTile() }
                     val pinned = customTiles + libraryPersistence?.getPinnedTiles().orEmpty()
                     _state.update {
-                        it.copy(
-                            exploreTiles = pinned,
-                            isLoadingExplore = false,
-                            statusBanner = if (pinned.isEmpty()) EMPTY_BANNER_PINNED else clearIfEmptySourceBanner(it.statusBanner),
+                        recomputeStatusBanner(
+                            it.copy(
+                                exploreTiles = pinned,
+                                isLoadingExplore = false,
+                                exploreEmptyNotice = if (pinned.isEmpty()) EMPTY_BANNER_PINNED else null,
+                            ),
                         )
                     }
                     return@launch
@@ -2099,11 +1578,13 @@ object SpatialPlayerRepository {
                         customSubtitle = "${recent.size} 首播放记录",
                     )
                     _state.update {
-                        it.copy(
-                            exploreTiles = tiles,
-                            tracks = recent,
-                            isLoadingExplore = false,
-                            statusBanner = if (tiles.isEmpty()) EMPTY_BANNER_RECENT else clearIfEmptySourceBanner(it.statusBanner),
+                        recomputeStatusBanner(
+                            it.copy(
+                                exploreTiles = tiles,
+                                tracks = recent,
+                                isLoadingExplore = false,
+                                exploreEmptyNotice = if (tiles.isEmpty()) EMPTY_BANNER_RECENT else null,
+                            ),
                         )
                     }
                     return@launch
@@ -2129,6 +1610,77 @@ object SpatialPlayerRepository {
                     kugouClient.fetchExploreTiles(ctx, category).getOrElse {
                         Log.w(TAG, "KuGou explore failed: ${it.message}")
                         emptyList()
+                    }
+                }
+                MusicSourceType.BODIAN_MUSIC -> {
+                    when (category) {
+                        ExploreCategory.MY_PLAYLISTS -> {
+                            val userLists = if (BodianStandaloneClient.getSavedAccount(ctx).loggedIn) {
+                                BodianStandaloneClient.fetchUserPlaylists(ctx).getOrElse {
+                                    Log.w(TAG, "Bodian user playlists failed: ${it.message}")
+                                    emptyList()
+                                }
+                            } else {
+                                emptyList()
+                            }
+                            userLists.ifEmpty {
+                                BodianStandaloneClient.fetchRecommendedPlaylists(ctx, limit = 24).getOrElse {
+                                    Log.w(TAG, "Bodian recommend fallback failed: ${it.message}")
+                                    emptyList()
+                                }
+                            }
+                        }
+                        ExploreCategory.PERSONAL_FM -> {
+                            val songs = BodianStandaloneClient.fetchPersonalFm(ctx).getOrElse {
+                                Log.w(TAG, "Bodian personal FM failed: ${it.message}")
+                                emptyList()
+                            }
+                            bodianTracks = songs
+                            buildFallbackTilesFromTracks(source, songs, customTitle = "波点私人漫游")
+                        }
+                        else -> {
+                            BodianStandaloneClient.fetchRecommendedPlaylists(ctx, limit = 24).getOrElse {
+                                Log.w(TAG, "Bodian explore failed: ${it.message}")
+                                emptyList()
+                            }
+                        }
+                    }
+                }
+                MusicSourceType.YOUTUBE_MUSIC -> {
+                    if (category == ExploreCategory.PERSONAL_FM) {
+                        val songs = ytmClient.fetchPersonalFm(ctx).getOrElse {
+                            Log.w(TAG, "YTM personal FM failed: ${it.message}")
+                            emptyList()
+                        }
+                        ytmTracks = songs
+                        buildFallbackTilesFromTracks(source, songs, customTitle = "YTM 私人电台")
+                    } else {
+                        ytmClient.fetchExploreTiles(ctx, category).getOrElse {
+                            Log.w(TAG, "YTM explore failed: ${it.message}")
+                            emptyList()
+                        }
+                    }
+                }
+                MusicSourceType.FN_MUSIC -> {
+                    val cfg = _state.value.fnMusicConfig
+                    if (!cfg.connected) {
+                        emptyList()
+                    } else {
+                        fnMusicClient.fetchExploreTiles(cfg).getOrElse {
+                            Log.w(TAG, "FnMusic explore failed: ${it.message}")
+                            emptyList()
+                        }
+                    }
+                }
+                MusicSourceType.LX_MUSIC -> {
+                    val cfg = _state.value.lxMusicConfig
+                    if (!cfg.connected) {
+                        emptyList()
+                    } else {
+                        lxCatalogClient.fetchCharts(cfg.activePlatform).getOrElse {
+                            Log.w(TAG, "LX charts failed: ${it.message}")
+                            emptyList()
+                        }
                     }
                 }
                 MusicSourceType.NETEASE_CLOUD -> {
@@ -2174,14 +1726,16 @@ object SpatialPlayerRepository {
             Log.i(TAG, "Explore loaded: source=$source category=$category count=${finalTiles.size} (live=${loadedTiles.isNotEmpty()})")
             _state.update { s ->
                 if (s.currentSource == source && s.exploreCategory == category) {
-                    s.copy(
-                        exploreTiles = finalTiles,
-                        isLoadingExplore = false,
-                        statusBanner = if (finalTiles.isEmpty()) {
-                            resolveEmptyWallMessage(ctx, source, category)
-                        } else {
-                            clearIfEmptySourceBanner(s.statusBanner)
-                        },
+                    recomputeStatusBanner(
+                        s.copy(
+                            exploreTiles = finalTiles,
+                            isLoadingExplore = false,
+                            exploreEmptyNotice = if (finalTiles.isEmpty()) {
+                                resolveEmptyWallMessage(ctx, source, category)
+                            } else {
+                                null
+                            },
+                        ),
                     )
                 } else {
                     s.copy(isLoadingExplore = false)
@@ -2212,6 +1766,10 @@ object SpatialPlayerRepository {
             val tracksRes = when (tile.sourceType) {
                 MusicSourceType.QQ_MUSIC -> qqClient.fetchPlaylistTracks(ctx, tile.id)
                 MusicSourceType.KUGOU_MUSIC -> kugouClient.openPlaylistTracks(ctx, tile)
+                MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.fetchPlaylistTracks(ctx, tile)
+                MusicSourceType.YOUTUBE_MUSIC -> ytmClient.fetchTileTracks(ctx, tile)
+                MusicSourceType.FN_MUSIC -> fnMusicClient.fetchTileTracks(_state.value.fnMusicConfig, tile)
+                MusicSourceType.LX_MUSIC -> lxCatalogClient.fetchTileTracks(tile)
                 MusicSourceType.NETEASE_CLOUD -> netEaseClient.fetchPlaylistTracks(ctx, tile.id)
                 else -> Result.success(emptyList())
             }
@@ -2219,8 +1777,15 @@ object SpatialPlayerRepository {
                 Log.w(TAG, "Failed to open playlist ${tile.id}: ${it.message}")
                 emptyList()
             }
-            if (tile.sourceType == MusicSourceType.KUGOU_MUSIC && list.isNotEmpty()) {
-                kugouTracks = list
+            if (list.isNotEmpty()) {
+                when (tile.sourceType) {
+                    MusicSourceType.KUGOU_MUSIC -> kugouTracks = list
+                    MusicSourceType.BODIAN_MUSIC -> bodianTracks = list
+                    MusicSourceType.YOUTUBE_MUSIC -> ytmTracks = list
+                    MusicSourceType.FN_MUSIC -> fnMusicTracks = list
+                    MusicSourceType.LX_MUSIC -> lxMusicTracks = list
+                    else -> Unit
+                }
             }
             syncActiveQueue(list)
             _state.update { s ->
@@ -2287,16 +1852,14 @@ object SpatialPlayerRepository {
     fun openQrLogin(platform: QrLoginPlatform) {
         val ctx = appContext ?: return
         qrPollJob?.cancel()
-        val existing = when (platform) {
-            QrLoginPlatform.QQ -> _state.value.qqAccount
-            QrLoginPlatform.KUGOU -> _state.value.kugouAccount
-            QrLoginPlatform.NETEASE -> _state.value.neteaseAccount
-        }
+        val existing = FoliaSourcePluginRegistry.accountFor(platform, _state.value)
         val initialStatus = when {
             existing.loggedIn && existing.nickname.isNotBlank() ->
                 "当前已登录：${existing.nickname}（可切换或重新登录）"
             platform == QrLoginPlatform.KUGOU ->
                 "请在「网页登录」完成酷狗登录自动提取 Cookie，或手动粘贴 Cookie"
+            platform == QrLoginPlatform.YOUTUBE_MUSIC ->
+                "请在「网页登录」完成 Google / YouTube Music 登录自动提取 Cookie，或手动粘贴 Cookie"
             else ->
                 "正在向${platform.displayName}申请二维码…"
         }
@@ -2310,14 +1873,16 @@ object SpatialPlayerRepository {
                 ),
             )
         }
-        if (platform == QrLoginPlatform.KUGOU) {
+        if (platform == QrLoginPlatform.KUGOU || platform == QrLoginPlatform.YOUTUBE_MUSIC) {
             return
         }
         qrPollJob = scope.launch {
             val startRes = when (platform) {
                 QrLoginPlatform.NETEASE -> netEaseClient.startQrLogin(ctx)
                 QrLoginPlatform.QQ -> qqClient.startQrLogin(ctx)
-                QrLoginPlatform.KUGOU -> return@launch
+                QrLoginPlatform.BODIAN -> BodianStandaloneClient.startQrLogin(ctx).map { it.key to it.qrPngBytes }
+                QrLoginPlatform.KUGOU,
+                QrLoginPlatform.YOUTUBE_MUSIC -> return@launch
             }
             if (startRes.isFailure) {
                 _state.update {
@@ -2404,7 +1969,63 @@ object SpatialPlayerRepository {
                             }
                         }
                     }
-                    QrLoginPlatform.KUGOU -> return@launch
+                    QrLoginPlatform.BODIAN -> {
+                        val poll = BodianStandaloneClient.pollQrLogin(ctx, keyOrSig).getOrNull() ?: continue
+                        when (poll.state) {
+                            BodianQrState.CONFIRMED -> {
+                                val acc = poll.account ?: BodianStandaloneClient.getSavedAccount(ctx)
+                                if (sourceRegistry?.getRunState(MusicSourceType.BODIAN_MUSIC) == SourceRunState.DISABLED) {
+                                    sourceRegistry?.setRunState(MusicSourceType.BODIAN_MUSIC, SourceRunState.ENABLED)
+                                    syncRegistryStateToUi()
+                                }
+                                _state.update {
+                                    it.copy(
+                                        bodianAccount = acc,
+                                        qrLoginState = it.qrLoginState.copy(
+                                            statusText = poll.message.ifBlank { "登录成功：${acc.nickname}" },
+                                            isPolling = false,
+                                        ),
+                                    )
+                                }
+                                delay(900L)
+                                closeQrLogin()
+                                loadExploreWall(MusicSourceType.BODIAN_MUSIC, _state.value.exploreCategory)
+                                return@launch
+                            }
+                            BodianQrState.SCANNED -> _state.update {
+                                it.copy(
+                                    qrLoginState = it.qrLoginState.copy(
+                                        statusText = poll.message.ifBlank { "已扫码，请在波点音乐 App 中确认登录" },
+                                    ),
+                                )
+                            }
+                            BodianQrState.EXPIRED -> {
+                                _state.update {
+                                    it.copy(
+                                        qrLoginState = it.qrLoginState.copy(
+                                            statusText = poll.message.ifBlank { "二维码已过期，请点击刷新" },
+                                            isPolling = false,
+                                        ),
+                                    )
+                                }
+                                return@launch
+                            }
+                            BodianQrState.ERROR -> {
+                                _state.update {
+                                    it.copy(
+                                        qrLoginState = it.qrLoginState.copy(
+                                            statusText = poll.message.ifBlank { "波点扫码登录失败，请重试" },
+                                            isPolling = false,
+                                        ),
+                                    )
+                                }
+                                return@launch
+                            }
+                            BodianQrState.WAITING -> Unit
+                        }
+                    }
+                    QrLoginPlatform.KUGOU,
+                    QrLoginPlatform.YOUTUBE_MUSIC -> return@launch
                 }
             }
         }
@@ -2419,16 +2040,16 @@ object SpatialPlayerRepository {
         val ctx = appContext ?: return
         val clean = rawCookie.trim()
         if (clean.isEmpty()) return
+        qrPollJob?.cancel()
+        qrPollJob = null
         scope.launch {
-            val prevAcc = when (platform) {
-                QrLoginPlatform.NETEASE -> _state.value.neteaseAccount
-                QrLoginPlatform.KUGOU -> _state.value.kugouAccount
-                QrLoginPlatform.QQ -> _state.value.qqAccount
-            }
-            _state.update { it.copy(qrLoginState = it.qrLoginState.copy(statusText = "正在校验 Cookie…")) }
+            val prevAcc = FoliaSourcePluginRegistry.accountFor(platform, _state.value)
+            _state.update { it.copy(qrLoginState = it.qrLoginState.copy(statusText = "正在校验 Cookie…", isPolling = false)) }
             val res = when (platform) {
                 QrLoginPlatform.NETEASE -> netEaseClient.applyManualCookie(ctx, clean)
                 QrLoginPlatform.KUGOU -> kugouClient.applyManualCookie(ctx, clean)
+                QrLoginPlatform.BODIAN -> BodianStandaloneClient.applyManualCookie(ctx, clean)
+                QrLoginPlatform.YOUTUBE_MUSIC -> ytmClient.applyManualCookie(ctx, clean)
                 QrLoginPlatform.QQ -> qqClient.applyManualCookie(ctx, clean)
             }
             res.onSuccess { acc ->
@@ -2444,6 +2065,8 @@ object SpatialPlayerRepository {
                     it.copy(
                         neteaseAccount = if (platform == QrLoginPlatform.NETEASE) acc else it.neteaseAccount,
                         kugouAccount = if (platform == QrLoginPlatform.KUGOU) acc else it.kugouAccount,
+                        bodianAccount = if (platform == QrLoginPlatform.BODIAN) acc else it.bodianAccount,
+                        youtubeMusicAccount = if (platform == QrLoginPlatform.YOUTUBE_MUSIC) acc else it.youtubeMusicAccount,
                         qqAccount = if (platform == QrLoginPlatform.QQ) acc else it.qqAccount,
                         qrLoginState = it.qrLoginState.copy(statusText = statusMsg, isPolling = false),
                     )
@@ -2478,18 +2101,22 @@ object SpatialPlayerRepository {
     }
 
     fun performSearch() {
+        searchJob?.cancel()
+        searchJob = null
         val q = _state.value.searchQuery.trim()
-        val src = _state.value.currentSource
+        val capturedSource = _state.value.currentSource
         val ctx = appContext
         if (q.isEmpty()) return
 
-        when (src) {
+        when (capturedSource) {
             MusicSourceType.QQ_MUSIC -> {
                 if (ctx == null) return
-                scope.launch {
-                    _state.update { it.copy(isSearching = true, statusBanner = "正在搜索 QQ 音乐「$q」…") }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索 QQ 音乐「$q」…", durationMs = 8000L)
                     val songsRes = qqClient.searchSongs(ctx, q)
                     val tilesRes = qqClient.searchPlaylists(ctx, q)
+                    if (_state.value.currentSource != capturedSource) return@launch
                     val songs = songsRes.getOrElse { emptyList() }
                     val tiles = tilesRes.getOrElse { emptyList() }
                     qqTracks = songs
@@ -2498,35 +2125,138 @@ object SpatialPlayerRepository {
                             isSearching = false,
                             tracks = songs,
                             searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(src, songs),
-                            statusBanner = "QQ 音乐返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单",
+                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs),
                         )
                     }
+                    showTransientBanner("QQ 音乐返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
                 }
             }
             MusicSourceType.KUGOU_MUSIC -> {
                 if (ctx == null) return
-                scope.launch {
-                    _state.update { it.copy(isSearching = true, statusBanner = "正在搜索酷狗音乐「$q」…") }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索酷狗音乐「$q」…", durationMs = 8000L)
                     val songs = kugouClient.searchSongs(ctx, q, limit = 30).getOrElse { emptyList() }
+                    if (_state.value.currentSource != capturedSource) return@launch
                     kugouTracks = songs
                     _state.update {
                         it.copy(
                             isSearching = false,
                             tracks = songs,
                             searchResults = songs,
-                            exploreTiles = buildFallbackTilesFromTracks(src, songs, customTitle = "搜索 · $q"),
-                            statusBanner = "酷狗音乐返回 ${songs.size} 首歌曲",
+                            exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
                         )
                     }
+                    showTransientBanner("酷狗音乐返回 ${songs.size} 首歌曲")
+                }
+            }
+            MusicSourceType.BODIAN_MUSIC -> {
+                if (ctx == null) return
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索波点音乐「$q」…", durationMs = 8000L)
+                    val songs = BodianStandaloneClient.searchTracks(ctx, q, limit = 30).getOrElse { emptyList() }
+                    if (_state.value.currentSource != capturedSource) return@launch
+                    bodianTracks = songs
+                    _state.update {
+                        it.copy(
+                            isSearching = false,
+                            tracks = songs,
+                            searchResults = songs,
+                            exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
+                        )
+                    }
+                    showTransientBanner("波点音乐返回 ${songs.size} 首歌曲")
+                }
+            }
+            MusicSourceType.YOUTUBE_MUSIC -> {
+                if (ctx == null) return
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索 YouTube Music「$q」…", durationMs = 8000L)
+                    val songs = ytmClient.searchTracks(ctx, q, limit = 25).getOrElse { emptyList() }
+                    val tiles = ytmClient.searchPlaylists(ctx, q, limit = 16).getOrElse { emptyList() }
+                    if (_state.value.currentSource != capturedSource) return@launch
+                    ytmTracks = songs
+                    _state.update {
+                        it.copy(
+                            isSearching = false,
+                            tracks = songs,
+                            searchResults = songs,
+                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
+                        )
+                    }
+                    showTransientBanner("YouTube Music 返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
+                }
+            }
+            MusicSourceType.FN_MUSIC -> {
+                val cfg = _state.value.fnMusicConfig
+                if (!cfg.connected) {
+                    showTransientBanner(EMPTY_BANNER_FN_UNCONFIGURED)
+                    return
+                }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索飞牛音乐「$q」…", durationMs = 8000L)
+                    val res = fnMusicClient.searchTracks(cfg, q, limit = 30)
+                    if (_state.value.currentSource != capturedSource) return@launch
+                    res.onSuccess { songs ->
+                        fnMusicTracks = songs
+                        _state.update {
+                            it.copy(
+                                isSearching = false,
+                                tracks = songs,
+                                searchResults = songs,
+                                exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
+                            )
+                        }
+                        showTransientBanner("飞牛音乐返回 ${songs.size} 首歌曲")
+                    }.onFailure { err ->
+                        _state.update { it.copy(isSearching = false) }
+                        showTransientBanner("飞牛音乐搜索失败：${err.message}", durationMs = 4200L)
+                    }
+                }
+            }
+            MusicSourceType.LX_MUSIC -> {
+                val cfg = _state.value.lxMusicConfig
+                if (!cfg.connected) {
+                    showTransientBanner(EMPTY_BANNER_LX_UNCONFIGURED)
+                    return
+                }
+                val platform = cfg.activePlatform
+                val platformName = LxMusicScriptStore.platformShortName(platform)
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索 LX 洛雪 ($platformName)「$q」…", durationMs = 8000L)
+                    val songs = lxCatalogClient.searchSongs(platform, q, limit = 30).getOrElse { emptyList() }
+                    val tiles = lxCatalogClient.searchPlaylists(platform, q, limit = 18).getOrElse { emptyList() }
+                    if (_state.value.currentSource != capturedSource) return@launch
+                    lxMusicTracks = songs
+                    _state.update {
+                        it.copy(
+                            isSearching = false,
+                            tracks = songs,
+                            searchResults = songs,
+                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
+                        )
+                    }
+                    showTransientBanner(
+                        if (tiles.isNotEmpty()) {
+                            "LX 洛雪 ($platformName) 返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单"
+                        } else {
+                            "LX 洛雪 ($platformName) 返回 ${songs.size} 首歌曲"
+                        },
+                    )
                 }
             }
             MusicSourceType.NETEASE_CLOUD -> {
                 if (ctx == null) return
-                scope.launch {
-                    _state.update { it.copy(isSearching = true, statusBanner = "正在搜索网易云「$q」…") }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索网易云「$q」…", durationMs = 8000L)
                     val songsRes = netEaseClient.searchSongs(ctx, q)
                     val tilesRes = netEaseClient.searchPlaylists(ctx, q)
+                    if (_state.value.currentSource != capturedSource) return@launch
                     val songs = songsRes.getOrElse { emptyList() }
                     val tiles = tilesRes.getOrElse { emptyList() }
                     neteaseTracks = songs
@@ -2535,43 +2265,43 @@ object SpatialPlayerRepository {
                             isSearching = false,
                             tracks = songs,
                             searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(src, songs),
-                            statusBanner = "网易云返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单",
+                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs),
                         )
                     }
+                    showTransientBanner("网易云返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
                 }
             }
             MusicSourceType.PC_FOLIA_STAGE -> {
                 val st = _state.value.stageState
-                scope.launch {
-                    _state.update { it.copy(isSearching = true, statusBanner = "正在通过 PC Folia 搜索「$q」…") }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在通过 PC Folia 搜索「$q」…", durationMs = 8000L)
                     val res = stageClient.searchSongs(st.baseUrl, st.token, q, st.remoteProvider)
+                    if (_state.value.currentSource != capturedSource) return@launch
                     res.onSuccess { list ->
                         remoteSearchTracks = list
-                        _state.update {
-                            it.copy(isSearching = false, tracks = list, statusBanner = "PC Folia 返回 ${list.size} 首候选歌曲")
-                        }
+                        _state.update { it.copy(isSearching = false, tracks = list) }
+                        showTransientBanner("PC Folia 返回 ${list.size} 首候选歌曲")
                     }.onFailure { err ->
-                        _state.update {
-                            it.copy(isSearching = false, statusBanner = "PC Folia 搜索失败：${err.message}")
-                        }
+                        _state.update { it.copy(isSearching = false) }
+                        showTransientBanner("PC Folia 搜索失败：${err.message}", durationMs = 4200L)
                     }
                 }
             }
             MusicSourceType.NAVIDROME_SUBSONIC -> {
                 val cfg = _state.value.subsonicConfig
-                scope.launch {
-                    _state.update { it.copy(isSearching = true, statusBanner = "正在搜索 Navidrome「$q」…") }
+                searchJob = scope.launch {
+                    _state.update { it.copy(isSearching = true) }
+                    showTransientBanner("正在搜索 Navidrome「$q」…", durationMs = 8000L)
                     val res = subsonicClient.searchSongs(cfg, q)
+                    if (_state.value.currentSource != capturedSource) return@launch
                     res.onSuccess { list ->
                         subsonicTracks = list
-                        _state.update {
-                            it.copy(isSearching = false, tracks = list, statusBanner = "Navidrome 返回 ${list.size} 首歌曲")
-                        }
+                        _state.update { it.copy(isSearching = false, tracks = list) }
+                        showTransientBanner("Navidrome 返回 ${list.size} 首歌曲")
                     }.onFailure { err ->
-                        _state.update {
-                            it.copy(isSearching = false, statusBanner = "Navidrome 搜索失败：${err.message}")
-                        }
+                        _state.update { it.copy(isSearching = false) }
+                        showTransientBanner("Navidrome 搜索失败：${err.message}", durationMs = 4200L)
                     }
                 }
             }
@@ -2637,6 +2367,7 @@ object SpatialPlayerRepository {
         val candidateSources = listOf(
             MusicSourceType.QQ_MUSIC,
             MusicSourceType.KUGOU_MUSIC,
+            MusicSourceType.BODIAN_MUSIC,
             MusicSourceType.NETEASE_CLOUD,
         ).filter { canUseSourceForRescueOrMatching(it) }
 
@@ -2647,6 +2378,7 @@ object SpatialPlayerRepository {
                 when (src) {
                     MusicSourceType.QQ_MUSIC -> qqClient.searchSongs(ctx, query, limit = 5).getOrElse { emptyList() }
                     MusicSourceType.KUGOU_MUSIC -> kugouClient.searchSongs(ctx, query, limit = 5).getOrElse { emptyList() }
+                    MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.searchTracks(ctx, query, limit = 5).getOrElse { emptyList() }
                     MusicSourceType.NETEASE_CLOUD -> netEaseClient.searchSongs(ctx, query, limit = 5).getOrElse { emptyList() }
                     else -> emptyList()
                 }
@@ -2661,15 +2393,11 @@ object SpatialPlayerRepository {
 
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             runCatching {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
                 val req = okhttp3.Request.Builder()
                     .url(remoteCoverUrl)
                     .header("User-Agent", "Mozilla/5.0 FoliaSpace/1.2")
                     .build()
-                client.newCall(req).execute().use { resp ->
+                coverDownloadHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@runCatching null
                     val bytes = resp.body?.bytes() ?: return@runCatching null
                     if (bytes.size <= 128) return@runCatching null
@@ -2694,6 +2422,8 @@ object SpatialPlayerRepository {
         recordHistory: Boolean = true,
         originTile: PlaylistTile? = null,
     ) {
+        autoSkipJob?.cancel()
+        autoSkipJob = null
         if (originTile != null) {
             trackOriginTiles[track.id] = originTile
         }
@@ -2705,12 +2435,12 @@ object SpatialPlayerRepository {
                     it.copy(
                         playingSourceTile = resolvedSourceTile,
                         surfaceMode = if (morphToStage) StudioSurfaceMode.ORIGINAL_PLAYER_STAGE else it.surfaceMode,
-                        statusBanner = "正在向 PC Folia 点播：${track.title}",
                     )
                 }
+                showTransientBanner("正在向 PC Folia 点播：${track.title}", durationMs = 3000L)
                 val res = stageClient.playSong(st.baseUrl, st.token, track.sourceRef)
                 res.onFailure { err ->
-                    _state.update { it.copy(statusBanner = "点播失败：${err.message}") }
+                    showTransientBanner("点播失败：${err.message}", durationMs = 4200L)
                 }
             }
             return
@@ -2755,11 +2485,13 @@ object SpatialPlayerRepository {
         )
         bumpClockSyncEpoch()
 
-        val needsOnlineResolve =
-            (track.sourceType == MusicSourceType.NETEASE_CLOUD ||
-                track.sourceType == MusicSourceType.QQ_MUSIC ||
-                track.sourceType == MusicSourceType.KUGOU_MUSIC) &&
-                track.audioUrl.isNullOrBlank()
+        val needsOnlineResolve = when (track.sourceType) {
+            MusicSourceType.FN_MUSIC ->
+                track.audioUrl.isNullOrBlank() || track.httpHeaders["Cookie"].isNullOrBlank()
+            else ->
+                FoliaSourcePluginRegistry.descriptorFor(track.sourceType).supportsOnlineQualityReload &&
+                    track.audioUrl.isNullOrBlank()
+        }
 
         _state.update { s ->
             val nextViz = if (recordHistory && s.visualConfig.randomVisualizerPerSong && s.currentTrack?.id != track.id) {
@@ -2769,30 +2501,36 @@ object SpatialPlayerRepository {
                 s.visualConfig.visualizerMode
             }
             val nextPalette = if (s.visualConfig.useCoverThemeColors) track.paletteHint else s.visualConfig.palette
-            s.copy(
-                currentTrack = track,
-                playingSourceTile = resolvedSourceTile,
-                surfaceMode = if (morphToStage) StudioSurfaceMode.ORIGINAL_PLAYER_STAGE else s.surfaceMode,
-                parsedLyrics = initialLyrics,
-                isPureMusicTrack = LyricSanitizer.isPureMusicLines(rawInitLyrics),
-                lyricFormatLabel = fmtLabel,
-                hasBoundCustomLyric = boundRecord != null && rawInitLyrics.isNotEmpty(),
-                lyricSearchQuery = "${track.title} ${track.artist}".trim(),
-                lyricCandidates = emptyList(),
-                isSearchingLyrics = false,
-                durationMs = track.durationMs.coerceAtLeast(1000L),
-                positionMs = clampedInitPos,
-                isPlaying = autoStart && !needsOnlineResolve,
-                isAudioBuffering = needsOnlineResolve,
-                isTrialPreview = false,
-                isExternalStageDriven = false,
-                activeLyric = _telemetry.value.activeLyric,
-                visualConfig = s.visualConfig.copy(
-                    visualizerMode = nextViz,
-                    palette = nextPalette,
-                    lyricOffsetMs = savedTrackOffset,
+            recomputeStatusBanner(
+                s.copy(
+                    currentTrack = track,
+                    playingSourceTile = resolvedSourceTile,
+                    surfaceMode = if (morphToStage) StudioSurfaceMode.ORIGINAL_PLAYER_STAGE else s.surfaceMode,
+                    parsedLyrics = initialLyrics,
+                    isPureMusicTrack = LyricSanitizer.isPureMusicLines(rawInitLyrics),
+                    lyricFormatLabel = fmtLabel,
+                    hasBoundCustomLyric = boundRecord != null && rawInitLyrics.isNotEmpty(),
+                    lyricSearchQuery = "${track.title} ${track.artist}".trim(),
+                    lyricCandidates = emptyList(),
+                    isSearchingLyrics = false,
+                    durationMs = track.durationMs.coerceAtLeast(1000L),
+                    isPlaying = autoStart && !needsOnlineResolve,
+                    isAudioBuffering = needsOnlineResolve,
+                    isTrialPreview = false,
+                    currentAudioSpec = null,
+                    isExternalStageDriven = false,
+                    activeLyric = _telemetry.value.activeLyric,
+                    visualConfig = s.visualConfig.copy(
+                        visualizerMode = nextViz,
+                        palette = nextPalette,
+                        lyricOffsetMs = savedTrackOffset,
+                    ),
+                    playbackNotice = if (needsOnlineResolve) {
+                        PlaybackNotice.Loading("正在解析音源：${track.title}…")
+                    } else {
+                        null
+                    },
                 ),
-                statusBanner = if (needsOnlineResolve) "正在解析音源：${track.title}…" else null,
             )
         }
         scheduleSaveQueueSession()
@@ -2828,13 +2566,14 @@ object SpatialPlayerRepository {
             }
         }
 
-        // Resolve live audio stream URL for standalone QQ / KuGou / NetEase tracks (with registry-gated cross-source rescue)
+        // Resolve live audio stream URL for standalone online/NAS/sandbox tracks (with registry-gated cross-source rescue)
         if (ctx != null && needsOnlineResolve) {
             audioResolveJob = scope.launch {
                 var resolvedUrl: String? = null
                 var resolvedHeaders: Map<String, String> = track.httpHeaders
                 var isTrial = false
                 var usedRescue = false
+                var primaryErrorMessage: String? = null
 
                 when (track.sourceType) {
                     MusicSourceType.QQ_MUSIC -> {
@@ -2847,6 +2586,54 @@ object SpatialPlayerRepository {
                             isTrial = primary.isFreeTrial
                         }
                     }
+                    MusicSourceType.BODIAN_MUSIC -> {
+                        val res = BodianStandaloneClient.resolvePlayableAudio(ctx, track, quality)
+                        res.onSuccess { audio ->
+                            resolvedUrl = audio.url
+                            resolvedHeaders = emptyMap()
+                            isTrial = audio.isPreview
+                        }.onFailure { err ->
+                            primaryErrorMessage = err.message
+                            Log.w(TAG, "Bodian audio resolve failed for ${track.title}: ${err.message}")
+                        }
+                    }
+                    MusicSourceType.FN_MUSIC -> {
+                        val pair = fnMusicClient.resolveStream(_state.value.fnMusicConfig, track.sourceRef)
+                        if (pair != null) {
+                            resolvedUrl = pair.first
+                            resolvedHeaders = pair.second
+                        } else {
+                            primaryErrorMessage = "飞牛音乐未连接或登录态已失效，请在设置中重新登录"
+                        }
+                    }
+                    MusicSourceType.YOUTUBE_MUSIC -> {
+                        val res = ytmClient.resolvePlayableAudio(ctx, track.sourceRef, quality)
+                        res.onSuccess { audio ->
+                            resolvedUrl = audio.url
+                            resolvedHeaders = audio.headers
+                        }.onFailure { err ->
+                            primaryErrorMessage = err.message
+                            Log.w(TAG, "YTM audio resolve failed for ${track.title}: ${err.message}")
+                        }
+                    }
+                    MusicSourceType.LX_MUSIC -> {
+                        val active = _state.value.lxMusicConfig.activeScript
+                        val code = active?.let {
+                            withContext(Dispatchers.IO) { lxScriptStore.readScriptCode(ctx, it.id) }
+                        }
+                        if (active != null && !code.isNullOrBlank()) {
+                            val res = lxSandbox.resolveMusicUrl(ctx, active, code, track, quality)
+                            res.onSuccess { (url, _) ->
+                                resolvedUrl = url
+                                resolvedHeaders = emptyMap()
+                            }.onFailure { err ->
+                                primaryErrorMessage = err.message
+                                Log.w(TAG, "LX audio resolve failed for ${track.title}: ${err.message}")
+                            }
+                        } else {
+                            primaryErrorMessage = "尚未导入或启用有效的 LX 音源脚本"
+                        }
+                    }
                     MusicSourceType.NETEASE_CLOUD -> {
                         val primary = netEaseClient.resolveAudioStream(ctx, track.numericSongId, quality).getOrNull()
                         if (primary != null) {
@@ -2857,14 +2644,18 @@ object SpatialPlayerRepository {
                     else -> Unit
                 }
 
-                // Cross-source audio rescue across enabled/matching sources ONLY (never hits disabled/uninstalled NetEase!)
-                if (resolvedUrl.isNullOrBlank()) {
+                // Cross-source audio rescue across enabled/matching online sources ONLY (never leaks private NAS tracks or hits disabled NetEase!)
+                if (resolvedUrl.isNullOrBlank() && track.sourceType != MusicSourceType.FN_MUSIC) {
                     val searchQuery = "${track.title} ${track.artist}".trim()
                     val rescueCandidates = listOf(
                         MusicSourceType.KUGOU_MUSIC,
                         MusicSourceType.QQ_MUSIC,
                         MusicSourceType.NETEASE_CLOUD,
-                    ).filter { it != track.sourceType && canUseSourceForRescueOrMatching(it) }
+                    ).filter {
+                        it != track.sourceType &&
+                            FoliaSourcePluginRegistry.descriptorFor(it).supportsAudioRescue &&
+                            canUseSourceForRescueOrMatching(it)
+                    }
 
                     for (rescueSrc in rescueCandidates) {
                         if (!resolvedUrl.isNullOrBlank()) break
@@ -2921,18 +2712,31 @@ object SpatialPlayerRepository {
                 if (_state.value.currentTrack?.id != track.id) return@launch
 
                 if (!resolvedUrl.isNullOrBlank()) {
-                    val banner = when {
-                        isTrial -> "VIP 试听片段 · 点击右上角「网页登录」解锁完整版"
-                        usedRescue -> "原音源受限，已自动切换允许匹配的跨源音频"
-                        autoStart -> "正在缓冲音频…"
+                    val nextNotice: PlaybackNotice? = when {
+                        isTrial && track.sourceType == MusicSourceType.BODIAN_MUSIC ->
+                            PlaybackNotice.TrialPreview(
+                                source = track.sourceType,
+                                message = "波点试听片段 · 点击右上角「扫码登录」解锁完整版",
+                            )
+                        isTrial ->
+                            PlaybackNotice.TrialPreview(
+                                source = track.sourceType,
+                                message = "VIP 试听片段 · 点击右上角「网页登录」解锁完整版",
+                            )
+                        autoStart -> PlaybackNotice.Loading("正在缓冲音频…")
                         else -> null
                     }
                     _state.update {
-                        it.copy(
-                            isTrialPreview = isTrial,
-                            isPlaying = autoStart,
-                            statusBanner = banner,
+                        recomputeStatusBanner(
+                            it.copy(
+                                isTrialPreview = isTrial,
+                                isPlaying = autoStart,
+                                playbackNotice = nextNotice,
+                            ),
                         )
+                    }
+                    if (usedRescue && !isTrial) {
+                        showTransientBanner("原音源受限，已自动切换允许匹配的跨源音频", durationMs = 3600L)
                     }
                     prepareMediaSource(
                         track = track.copy(audioUrl = resolvedUrl, httpHeaders = resolvedHeaders),
@@ -2941,15 +2745,31 @@ object SpatialPlayerRepository {
                     )
                 } else {
                     Log.w(TAG, "No playable audio URL for ${track.title} on primary or rescue source")
+                    val failureBanner = when (track.sourceType) {
+                        MusicSourceType.FN_MUSIC ->
+                            primaryErrorMessage ?: "飞牛音乐音频流获取失败，请检查 NAS 连接"
+                        MusicSourceType.LX_MUSIC ->
+                            "LX 脚本解析失败：${primaryErrorMessage ?: "请检查脚本或切换音质"}"
+                        MusicSourceType.YOUTUBE_MUSIC ->
+                            "YouTube Music 播放失败：${primaryErrorMessage ?: "请检查网络或账号状态"}"
+                        MusicSourceType.BODIAN_MUSIC ->
+                            primaryErrorMessage?.let { "波点音乐：$it" }
+                                ?: "「${track.title}」需登录波点音乐账号获取完整播放权限"
+                        else ->
+                            "「${track.title}」需 VIP 会员授权，请点击右上角「网页登录」登录账号"
+                    }
+                    _telemetry.update { it.copy(positionMs = 0L) }
                     _state.update {
-                        it.copy(
-                            isPlaying = false,
-                            isAudioBuffering = false,
-                            isTrialPreview = false,
-                            positionMs = 0L,
-                            statusBanner = "「${track.title}」需 VIP 会员授权，请点击右上角「网页登录」登录账号",
+                        recomputeStatusBanner(
+                            it.copy(
+                                isPlaying = false,
+                                isAudioBuffering = false,
+                                isTrialPreview = false,
+                                playbackNotice = null,
+                            ),
                         )
                     }
+                    showTransientBanner(failureBanner, durationMs = 4500L)
                     tryAutoSkipUnplayable(track.title)
                 }
             }
@@ -2957,114 +2777,248 @@ object SpatialPlayerRepository {
             prepareMediaSource(track, autoStart, initialSeekMs = clampedInitPos)
         }
 
-        // Fetch native QRC/KRC/YRC word-by-word lyrics + anonymous AMLLDB / QRC / KRC / LRCLIB fallback
+        // Fetch native QRC/KRC/YRC/Bodian/FnMusic/YTM/LX lyrics + PARALLEL-RACING anonymous
+        // AMLLDB / QRC / KRC / Subsonic / LRCLIB fallback so lyrics show within ~0.5-1.5s
+        // instead of stalling behind any single slow upstream provider.
         if (initialLyrics.isEmpty()) {
             activeLyricFetchJob = scope.launch {
-                var bestLines: List<LyricLine> = emptyList()
-                var bestLabel = "LRC"
-                var isWordByWord = false
+                val committedRank = AtomicInteger(0)
 
-                if (ctx != null) {
-                    when (track.sourceType) {
-                        MusicSourceType.QQ_MUSIC -> {
-                            val res = qqClient.fetchLyrics(
-                                ctx = ctx,
-                                numericSongId = track.numericSongId,
-                                songMid = track.sourceRef,
-                                title = track.title,
-                                artist = track.artist,
-                                album = track.album,
-                                durationMs = track.durationMs,
-                            ).getOrNull()
-                            if (res != null && res.first.isNotEmpty()) {
-                                bestLines = res.first
-                                isWordByWord = res.second
-                                bestLabel = if (isWordByWord) "QRC 逐字" else "QQ LRC"
+                fun tryCommitWithRank(rank: Int, lines: List<LyricLine>, label: String) {
+                    if (lines.isEmpty()) return
+                    while (true) {
+                        val curRank = committedRank.get()
+                        if (rank <= curRank) return
+                        if (committedRank.compareAndSet(curRank, rank)) {
+                            scope.launch {
+                                commitResolvedLyricsForCurrentTrack(track.id, lines, label)
                             }
+                            return
                         }
-                        MusicSourceType.KUGOU_MUSIC -> {
-                            val res = kugouClient.fetchLyrics(track).getOrNull()
-                            if (res != null && res.second.isNotEmpty()) {
-                                bestLines = res.second
-                                isWordByWord = res.first == "KRC" && res.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
-                                bestLabel = if (isWordByWord) "KRC 逐字" else "酷狗 LRC"
-                            }
-                        }
-                        MusicSourceType.NETEASE_CLOUD -> {
-                            val res = netEaseClient.fetchLyrics(ctx, track.numericSongId, track.durationMs).getOrNull()
-                            if (res != null && res.first.isNotEmpty()) {
-                                bestLines = res.first
-                                isWordByWord = res.second && res.first.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
-                                bestLabel = if (isWordByWord) "YRC 逐字" else "网易云 LRC"
-                            }
-                        }
-                        else -> Unit
                     }
                 }
 
-                // Commit native lyrics immediately so user never waits for cross-source lookup
-                if (bestLines.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
-                    commitResolvedLyricsForCurrentTrack(track.id, bestLines, bestLabel)
+                var nativeWordByWord = false
+                if (ctx != null) {
+                    withTimeoutOrNull(4_500L) {
+                        when (track.sourceType) {
+                            MusicSourceType.QQ_MUSIC -> {
+                                val res = qqClient.fetchLyrics(
+                                    ctx = ctx,
+                                    numericSongId = track.numericSongId,
+                                    songMid = track.sourceRef,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    album = track.album,
+                                    durationMs = track.durationMs,
+                                ).getOrNull()
+                                if (res != null && res.first.isNotEmpty()) {
+                                    nativeWordByWord = res.second
+                                    tryCommitWithRank(
+                                        rank = if (nativeWordByWord) 5 else 2,
+                                        lines = res.first,
+                                        label = if (nativeWordByWord) "QRC 逐字" else "QQ LRC",
+                                    )
+                                }
+                            }
+                            MusicSourceType.KUGOU_MUSIC -> {
+                                val res = kugouClient.fetchLyrics(track).getOrNull()
+                                if (res != null && res.second.isNotEmpty()) {
+                                    nativeWordByWord = res.first == "KRC" &&
+                                        res.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                    tryCommitWithRank(
+                                        rank = if (nativeWordByWord) 5 else 2,
+                                        lines = res.second,
+                                        label = if (nativeWordByWord) "KRC 逐字" else "酷狗 LRC",
+                                    )
+                                }
+                            }
+                            MusicSourceType.BODIAN_MUSIC -> {
+                                val raw = BodianStandaloneClient.fetchLyrics(ctx, track.sourceRef)
+                                if (!raw.isNullOrBlank()) {
+                                    val parsed = LyricParser.parse(raw, durationMs = track.durationMs)
+                                    if (parsed.isNotEmpty()) {
+                                        nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                        tryCommitWithRank(
+                                            rank = if (nativeWordByWord) 5 else 2,
+                                            lines = parsed,
+                                            label = if (nativeWordByWord) "波点 逐字" else "波点 LRC",
+                                        )
+                                    }
+                                }
+                            }
+                            MusicSourceType.FN_MUSIC -> {
+                                val raw = fnMusicClient.fetchLyrics(_state.value.fnMusicConfig, track.sourceRef)
+                                if (!raw.isNullOrBlank()) {
+                                    val parsed = LyricParser.parse(raw, durationMs = track.durationMs)
+                                    if (parsed.isNotEmpty()) {
+                                        nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                        tryCommitWithRank(
+                                            rank = if (nativeWordByWord) 5 else 2,
+                                            lines = parsed,
+                                            label = "飞牛歌词",
+                                        )
+                                    }
+                                }
+                            }
+                            MusicSourceType.YOUTUBE_MUSIC -> {
+                                val res = ytmClient.fetchLyrics(ctx, track.sourceRef, track.durationMs).getOrNull()
+                                if (res != null && res.second.isNotEmpty()) {
+                                    nativeWordByWord = res.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                    tryCommitWithRank(
+                                        rank = if (nativeWordByWord) 5 else 2,
+                                        lines = res.second,
+                                        label = res.first,
+                                    )
+                                }
+                            }
+                            MusicSourceType.LX_MUSIC -> {
+                                val active = _state.value.lxMusicConfig.activeScript
+                                val code = active?.let {
+                                    withContext(Dispatchers.IO) { lxScriptStore.readScriptCode(ctx, it.id) }
+                                }
+                                val scriptRaw = if (active != null && !code.isNullOrBlank()) {
+                                    lxSandbox.resolveLyric(ctx, active, code, track)
+                                } else {
+                                    null
+                                }
+                                val raw = scriptRaw?.takeIf { it.isNotBlank() }
+                                    ?: lxCatalogClient.fetchPublicLyrics(track.sourceRef)
+                                if (!raw.isNullOrBlank()) {
+                                    val parsed = LyricParser.parse(raw, durationMs = track.durationMs)
+                                    if (parsed.isNotEmpty()) {
+                                        nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                        tryCommitWithRank(
+                                            rank = if (nativeWordByWord) 5 else 2,
+                                            lines = parsed,
+                                            label = "LX 歌词",
+                                        )
+                                    }
+                                }
+                            }
+                            MusicSourceType.NETEASE_CLOUD -> {
+                                val neSongId = UnifiedLyricSearchService.resolveNetEaseNumericSongId(track)
+                                val res = if (neSongId > 0L) {
+                                    netEaseClient.fetchLyrics(ctx, neSongId, track.durationMs).getOrNull()
+                                } else {
+                                    null
+                                }
+                                if (res != null && res.first.isNotEmpty()) {
+                                    nativeWordByWord = res.second &&
+                                        res.first.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                    tryCommitWithRank(
+                                        rank = if (nativeWordByWord) 5 else 2,
+                                        lines = res.first,
+                                        label = if (nativeWordByWord) "YRC 逐字" else "网易云 LRC",
+                                    )
+                                }
+                            }
+                            MusicSourceType.NAVIDROME_SUBSONIC -> {
+                                val raw = subsonicClient.fetchLyrics(_state.value.subsonicConfig, track.sourceRef)
+                                if (!raw.isNullOrBlank()) {
+                                    val parsed = LyricParser.parse(raw, durationMs = track.durationMs)
+                                    if (parsed.isNotEmpty()) {
+                                        nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                        tryCommitWithRank(
+                                            rank = if (nativeWordByWord) 5 else 2,
+                                            lines = parsed,
+                                            label = LyricParser.detectFormat(raw),
+                                        )
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
                 }
+
+                if (nativeWordByWord || _state.value.currentTrack?.id != track.id) return@launch
 
                 val allowAnonFallback = _state.value.anonymousLyricFallbackEnabled
+                if (!allowAnonFallback) return@launch
                 val matchTrack = sanitizeTrackForOnlineMatching(track)
 
-                // 1) Anonymous AMLLDB TTML word-by-word upgrade
-                if (!isWordByWord && allowAnonFallback) {
-                    val amll = AmllLyricClient.fetchLyricsForTrack(matchTrack)
-                    if (amll != null && amll.second.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
-                        val amllWord = amll.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
-                        if (amllWord || bestLines.isEmpty()) {
-                            commitResolvedLyricsForCurrentTrack(
-                                track.id,
-                                amll.second,
-                                if (amllWord) "AMLL TTML" else amll.first,
-                            )
-                            if (amllWord) return@launch
-                            bestLines = amll.second
+                // Race all fallback/upgrade providers concurrently on Dispatchers.IO so the fastest
+                // synced source renders immediately while higher-ranked word-by-word upgrades in place.
+                withContext(Dispatchers.IO) {
+                    supervisorScope {
+                        // Rank 4 (word) / Rank 1 (line): Anonymous AMLLDB TTML
+                        async {
+                            withTimeoutOrNull(5_500L) {
+                                val amll = runCatching { AmllLyricClient.fetchLyricsForTrack(matchTrack) }.getOrNull()
+                                if (amll != null && amll.second.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
+                                    val amllWord = amll.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                    tryCommitWithRank(
+                                        rank = if (amllWord) 4 else 1,
+                                        lines = amll.second,
+                                        label = if (amllWord) "AMLL TTML" else amll.first,
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
 
-                // 2) Cross-source QQ QRC upgrade (if QQ is ENABLED or MATCHING_ONLY)
-                if (ctx != null && !isWordByWord && allowAnonFallback &&
-                    track.sourceType != MusicSourceType.QQ_MUSIC &&
-                    canUseSourceForRescueOrMatching(MusicSourceType.QQ_MUSIC)
-                ) {
-                    val enhanced = qqClient.findCrossSourceWordLyrics(ctx, matchTrack.title, matchTrack.artist, matchTrack.durationMs)
-                    if (!enhanced.isNullOrEmpty() && _state.value.currentTrack?.id == track.id) {
-                        commitResolvedLyricsForCurrentTrack(track.id, enhanced, "QRC 跨源逐字")
-                        return@launch
-                    }
-                }
+                        // Rank 3: Cross-source QQ QRC word-by-word
+                        if (ctx != null &&
+                            track.sourceType != MusicSourceType.QQ_MUSIC &&
+                            canUseSourceForRescueOrMatching(MusicSourceType.QQ_MUSIC)
+                        ) {
+                            async {
+                                withTimeoutOrNull(5_000L) {
+                                    val enhanced = runCatching {
+                                        qqClient.findCrossSourceWordLyrics(
+                                            ctx,
+                                            matchTrack.title,
+                                            matchTrack.artist,
+                                            matchTrack.durationMs,
+                                        )
+                                    }.getOrNull()
+                                    if (!enhanced.isNullOrEmpty() && _state.value.currentTrack?.id == track.id) {
+                                        tryCommitWithRank(rank = 3, lines = enhanced, label = "QRC 跨源逐字")
+                                    }
+                                }
+                            }
+                        }
 
-                // 3) Cross-source KuGou KRC upgrade (if KuGou is ENABLED or MATCHING_ONLY)
-                if (ctx != null && !isWordByWord && allowAnonFallback &&
-                    track.sourceType != MusicSourceType.KUGOU_MUSIC &&
-                    canUseSourceForRescueOrMatching(MusicSourceType.KUGOU_MUSIC)
-                ) {
-                    val krcEnhanced = kugouClient.findCrossSourceWordLyrics(ctx, matchTrack.title, matchTrack.artist, matchTrack.durationMs)
-                    if (krcEnhanced.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
-                        commitResolvedLyricsForCurrentTrack(track.id, krcEnhanced, "KRC 跨源逐字")
-                        return@launch
-                    }
-                }
+                        // Rank 3: Cross-source KuGou KRC word-by-word
+                        if (ctx != null &&
+                            track.sourceType != MusicSourceType.KUGOU_MUSIC &&
+                            canUseSourceForRescueOrMatching(MusicSourceType.KUGOU_MUSIC)
+                        ) {
+                            async {
+                                withTimeoutOrNull(5_000L) {
+                                    val krcEnhanced = runCatching {
+                                        kugouClient.findCrossSourceWordLyrics(
+                                            ctx,
+                                            matchTrack.title,
+                                            matchTrack.artist,
+                                            matchTrack.durationMs,
+                                        )
+                                    }.getOrDefault(emptyList())
+                                    if (krcEnhanced.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
+                                        tryCommitWithRank(rank = 3, lines = krcEnhanced, label = "KRC 跨源逐字")
+                                    }
+                                }
+                            }
+                        }
 
-                // 4) Final fallback: Subsonic / LRCLIB if still empty
-                if (bestLines.isEmpty() && _state.value.currentTrack?.id == track.id) {
-                    val fetched = when (track.sourceType) {
-                        MusicSourceType.NAVIDROME_SUBSONIC -> subsonicClient.fetchLyrics(_state.value.subsonicConfig, track.sourceRef)
-                        else -> null
-                    } ?: if (allowAnonFallback) LrcLibClient.searchSyncedLyrics(matchTrack.title, matchTrack.artist) else null
-
-                    if (!fetched.isNullOrBlank() && _state.value.currentTrack?.id == track.id) {
-                        val parsed = LyricParser.parse(fetched, durationMs = track.durationMs)
-                        commitResolvedLyricsForCurrentTrack(
-                            track.id,
-                            parsed,
-                            LyricParser.detectFormat(fetched),
-                        )
+                        // Rank 1: Fast LRCLIB synced fallback (commits immediately if nothing faster arrived yet)
+                        async {
+                            withTimeoutOrNull(4_500L) {
+                                val fetched = runCatching {
+                                    LrcLibClient.searchSyncedLyrics(matchTrack.title, matchTrack.artist)
+                                }.getOrNull()
+                                if (!fetched.isNullOrBlank() && _state.value.currentTrack?.id == track.id) {
+                                    val parsed = LyricParser.parse(fetched, durationMs = track.durationMs)
+                                    if (parsed.isNotEmpty()) {
+                                        tryCommitWithRank(
+                                            rank = 1,
+                                            lines = parsed,
+                                            label = LyricParser.detectFormat(fetched),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3084,7 +3038,11 @@ object SpatialPlayerRepository {
             return
         }
         val isOnlineStream = track.audioPath == null && !track.audioUrl.isNullOrBlank()
-        val cleanHeaders = track.httpHeaders.filterKeys { !it.startsWith("X-KuGou-", ignoreCase = true) }
+        val cleanHeaders = track.httpHeaders.filterKeys { k ->
+            !k.startsWith("X-KuGou-", ignoreCase = true) &&
+                !k.startsWith("X-Bodian-", ignoreCase = true) &&
+                !k.startsWith("X-Lx-", ignoreCase = true)
+        }
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -3110,13 +3068,20 @@ object SpatialPlayerRepository {
                     if (initialSeekMs in 1L until resolvedDur) {
                         runCatching { player.seekTo(initialSeekMs.toInt()) }
                     }
+                    val initialSpec = probeTrackInfoSpec(player, track, dataSource, resolvedDur)
                     _telemetry.update { it.copy(durationMs = resolvedDur) }
                     _state.update { s ->
-                        s.copy(
-                            durationMs = resolvedDur,
-                            isAudioBuffering = false,
-                            statusBanner = if (s.isTrialPreview) s.statusBanner else null,
+                        recomputeStatusBanner(
+                            s.copy(
+                                durationMs = resolvedDur,
+                                isAudioBuffering = false,
+                                currentAudioSpec = initialSpec,
+                                playbackNotice = if (s.playbackNotice is PlaybackNotice.Loading) null else s.playbackNotice,
+                            ),
                         )
+                    }
+                    if (!track.audioPath.isNullOrBlank()) {
+                        probeLocalAudioSpecAsync(track, resolvedDur)
                     }
                     fftAnalyzer?.attachVisualizer(player)
                     consecutiveSkipFailures = 0
@@ -3136,6 +3101,7 @@ object SpatialPlayerRepository {
                             runCatching { player.start() }
                         }
                     }
+                    syncAudioFxPlaybackRuntime()
                     bumpClockSyncEpoch()
                 }
                 setOnSeekCompleteListener {
@@ -3146,10 +3112,13 @@ object SpatialPlayerRepository {
                         // AOSP hidden MediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START = 10002
                         10002 -> {
                             _state.update { s ->
-                                if (!s.isAudioBuffering && s.statusBanner != "正在缓冲音频…") s
-                                else s.copy(
-                                    isAudioBuffering = false,
-                                    statusBanner = if (s.statusBanner == "正在缓冲音频…") null else s.statusBanner,
+                                val clearLoading = s.playbackNotice is PlaybackNotice.Loading
+                                if (!s.isAudioBuffering && !clearLoading) s
+                                else recomputeStatusBanner(
+                                    s.copy(
+                                        isAudioBuffering = false,
+                                        playbackNotice = if (clearLoading) null else s.playbackNotice,
+                                    ),
                                 )
                             }
                             bumpClockSyncEpoch()
@@ -3195,12 +3164,15 @@ object SpatialPlayerRepository {
                     Log.w(TAG, "MediaPlayer error what=$what extra=$extra for ${track.title}")
                     usingPreparedMediaPlayer = false
                     _state.update {
-                        it.copy(
-                            isAudioBuffering = false,
-                            isPlaying = false,
-                            statusBanner = "音频流加载失败，请重试或点击「网页登录」授权账号",
+                        recomputeStatusBanner(
+                            it.copy(
+                                isAudioBuffering = false,
+                                isPlaying = false,
+                                playbackNotice = null,
+                            ),
                         )
                     }
+                    showTransientBanner("音频流加载失败，请重试或点击「网页登录」授权账号", durationMs = 4500L)
                     tryAutoSkipUnplayable(track.title)
                     true
                 }
@@ -3211,11 +3183,162 @@ object SpatialPlayerRepository {
             Log.w(TAG, "prepareMediaSource failed: ${it.message}")
             usingPreparedMediaPlayer = false
             _state.update {
-                it.copy(
-                    isAudioBuffering = false,
-                    isPlaying = false,
-                    statusBanner = "音频初始化失败，请重试",
+                recomputeStatusBanner(
+                    it.copy(
+                        isAudioBuffering = false,
+                        isPlaying = false,
+                        playbackNotice = null,
+                    ),
                 )
+            }
+            showTransientBanner("音频初始化失败，请重试", durationMs = 4000L)
+        }
+    }
+
+    private fun probeTrackInfoSpec(
+        player: MediaPlayer,
+        track: TrackItem,
+        dataSource: String,
+        durationMs: Long,
+    ): AudioStreamSpec {
+        var mime: String? = null
+        var sampleRate: Int? = null
+        var channels: Int? = null
+        var bitrateKbps: Int? = null
+        var bitDepth: Int? = null
+
+        runCatching {
+            val audioFmt = player.trackInfo
+                ?.firstOrNull { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }
+                ?.format
+            if (audioFmt != null) {
+                mime = audioFmt.getString(MediaFormat.KEY_MIME)
+                if (audioFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                    sampleRate = audioFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                }
+                if (audioFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                    channels = audioFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                }
+                if (audioFmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                    val bps = audioFmt.getInteger(MediaFormat.KEY_BIT_RATE)
+                    if (bps > 0) bitrateKbps = (bps / 1000).coerceAtLeast(1)
+                }
+                if (audioFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                    bitDepth = when (audioFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
+                        AudioFormat.ENCODING_PCM_8BIT -> 8
+                        AudioFormat.ENCODING_PCM_16BIT -> 16
+                        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                        AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+                        else -> null
+                    }
+                }
+            }
+        }
+
+        // For local files, estimate real average bitrate immediately if MediaPlayer didn't populate KEY_BIT_RATE
+        if (bitrateKbps == null && !track.audioPath.isNullOrBlank() && durationMs > 1000L) {
+            runCatching {
+                val sizeBytes = java.io.File(track.audioPath).length()
+                if (sizeBytes > 4096L) {
+                    bitrateKbps = ((sizeBytes * 8L) / durationMs).toInt().coerceAtLeast(1)
+                }
+            }
+        }
+
+        val curState = _state.value
+        return AudioStreamSpec.resolveFromMetadata(
+            mimeType = mime,
+            pathOrUrl = dataSource,
+            sourceType = track.sourceType,
+            requestedQuality = curState.audioQuality,
+            sampleRateHz = sampleRate,
+            bitrateKbps = bitrateKbps,
+            channelCount = channels,
+            bitDepth = bitDepth,
+            isTrialPreview = curState.isTrialPreview,
+        )
+    }
+
+    private fun probeLocalAudioSpecAsync(track: TrackItem, durationMs: Long) {
+        val localPath = track.audioPath ?: return
+        scope.launch(Dispatchers.IO) {
+            var mime: String? = null
+            var sampleRate: Int? = null
+            var channels: Int? = null
+            var bitrateKbps: Int? = null
+            var bitDepth: Int? = null
+
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(localPath)
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val m = fmt.getString(MediaFormat.KEY_MIME)
+                    if (m?.startsWith("audio/", ignoreCase = true) == true) {
+                        mime = m
+                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                        if (fmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                            val bps = fmt.getInteger(MediaFormat.KEY_BIT_RATE)
+                            if (bps > 0) bitrateKbps = (bps / 1000).coerceAtLeast(1)
+                        }
+                        if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            bitDepth = when (fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
+                                AudioFormat.ENCODING_PCM_8BIT -> 8
+                                AudioFormat.ENCODING_PCM_16BIT -> 16
+                                AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                                AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+                                else -> null
+                            }
+                        }
+                        break
+                    }
+                }
+            } catch (_: Throwable) {
+                // Fallback to MediaMetadataRetriever below
+            } finally {
+                runCatching { extractor.release() }
+            }
+
+            if (bitrateKbps == null) {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(localPath)
+                    val br = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
+                    if (br != null && br > 0) bitrateKbps = (br / 1000).coerceAtLeast(1)
+                } catch (_: Throwable) {
+                    // Fallback to file size / duration
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }
+
+            if (bitrateKbps == null && durationMs > 1000L) {
+                runCatching {
+                    val sizeBytes = java.io.File(localPath).length()
+                    if (sizeBytes > 4096L) {
+                        bitrateKbps = ((sizeBytes * 8L) / durationMs).toInt().coerceAtLeast(1)
+                    }
+                }
+            }
+
+            val refined = AudioStreamSpec.resolveFromMetadata(
+                mimeType = mime,
+                pathOrUrl = localPath,
+                sourceType = track.sourceType,
+                requestedQuality = _state.value.audioQuality,
+                sampleRateHz = sampleRate,
+                bitrateKbps = bitrateKbps,
+                channelCount = channels,
+                bitDepth = bitDepth,
+                isTrialPreview = false,
+            )
+            _state.update { s ->
+                if (s.currentTrack?.id == track.id) s.copy(currentAudioSpec = refined) else s
             }
         }
     }
@@ -3224,14 +3347,17 @@ object SpatialPlayerRepository {
         volumeFadeJob?.cancel()
         volumeFadeJob = null
         usingPreparedMediaPlayer = false
+        wowFlutterJob?.cancel()
+        wowFlutterJob = null
+        val mp = mediaPlayer
+        mediaPlayer = null
         fftAnalyzer?.release()
         audioFxController.release()
-        mediaPlayer?.let { mp ->
-            runCatching { mp.stop() }
-            runCatching { mp.reset() }
-            runCatching { mp.release() }
+        mp?.let { player ->
+            runCatching { player.stop() }
+            runCatching { player.reset() }
+            runCatching { player.release() }
         }
-        mediaPlayer = null
     }
 
     private fun fadeMediaVolume(
@@ -3268,7 +3394,8 @@ object SpatialPlayerRepository {
         }
         consecutiveSkipFailures += 1
         showTransientBanner("「$failedTitle」无法播放，即将自动切换下一首", 1800L)
-        scope.launch {
+        autoSkipJob?.cancel()
+        autoSkipJob = scope.launch {
             delay(1400L)
             if (_state.value.currentTrack?.title == failedTitle && !_state.value.isPlaying) {
                 nextTrack()
@@ -3277,6 +3404,8 @@ object SpatialPlayerRepository {
     }
 
     fun togglePlayPause() {
+        autoSkipJob?.cancel()
+        autoSkipJob = null
         val s = _state.value
         if (s.isExternalStageDriven) {
             val st = s.stageState
@@ -3314,6 +3443,7 @@ object SpatialPlayerRepository {
             }
         }
         scheduleSaveQueueSession()
+        syncAudioFxPlaybackRuntime()
         bumpClockSyncEpoch()
     }
 
@@ -3332,13 +3462,13 @@ object SpatialPlayerRepository {
         }
         synthFallbackClockMs = clamped
         _telemetry.update { it.copy(positionMs = clamped) }
-        _state.update { it.copy(positionMs = clamped) }
         mediaPlayer?.let { mp ->
             if (usingPreparedMediaPlayer) {
                 runCatching { mp.seekTo(clamped.toInt()) }
             }
         }
         scheduleSaveQueueSession()
+        syncAudioFxPlaybackRuntime()
         bumpClockSyncEpoch()
     }
 
@@ -3348,6 +3478,10 @@ object SpatialPlayerRepository {
                 MusicSourceType.NETEASE_CLOUD -> neteaseTracks
                 MusicSourceType.QQ_MUSIC -> qqTracks
                 MusicSourceType.KUGOU_MUSIC -> kugouTracks
+                MusicSourceType.BODIAN_MUSIC -> bodianTracks
+                MusicSourceType.YOUTUBE_MUSIC -> ytmTracks
+                MusicSourceType.FN_MUSIC -> fnMusicTracks
+                MusicSourceType.LX_MUSIC -> lxMusicTracks
                 MusicSourceType.DEMO_SHOWCASE -> demoTracks
                 MusicSourceType.LOCAL_DEVICE -> localTracks
                 MusicSourceType.NAVIDROME_SUBSONIC -> subsonicTracks
@@ -3356,6 +3490,8 @@ object SpatialPlayerRepository {
         }
 
     fun nextTrack() {
+        autoSkipJob?.cancel()
+        autoSkipJob = null
         val s = _state.value
         if (s.isExternalStageDriven) {
             scope.launch { stageClient.sendControl(s.stageState.baseUrl, s.stageState.token, "next") }
@@ -3383,6 +3519,8 @@ object SpatialPlayerRepository {
     }
 
     fun prevTrack() {
+        autoSkipJob?.cancel()
+        autoSkipJob = null
         val s = _state.value
         if (s.isExternalStageDriven) {
             scope.launch { stageClient.sendControl(s.stageState.baseUrl, s.stageState.token, "prev") }
@@ -3422,9 +3560,15 @@ object SpatialPlayerRepository {
     }
 
     fun setVisualizerMode(mode: FoliaVisualizerMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.remove("active_mod_visualizer_id")
-            ?.apply()
+        if (mode.supportsCompanionWindow) {
+            lastCompanionCompatibleMode = mode
+            LaunchModeBus.setCompanionMode(mode.id)
+        }
+        VisualConfigPrefsStore.saveVisualizerModeSelection(
+            context = appContext,
+            mode = mode,
+            activeModVisualizerId = null,
+        )
         _state.update {
             it.copy(
                 activeModVisualizerId = null,
@@ -3434,7 +3578,7 @@ object SpatialPlayerRepository {
     }
 
     fun setBackgroundMode(mode: FoliaBackgroundMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
+        appContext?.getSharedPreferences(VisualConfigPrefsStore.PREFS_NAME, Context.MODE_PRIVATE)?.edit()
             ?.remove("active_mod_background_id")
             ?.apply()
         _state.update {
@@ -3446,7 +3590,17 @@ object SpatialPlayerRepository {
     }
 
     fun updateVisualConfig(transform: (SpatialVisualConfig) -> SpatialVisualConfig) {
-        _state.update { it.copy(visualConfig = transform(it.visualConfig)) }
+        var nextPalName: String? = null
+        _state.update {
+            val nextCfg = transform(it.visualConfig)
+            if (nextCfg.palette != it.visualConfig.palette) {
+                nextPalName = nextCfg.palette.name
+            }
+            it.copy(visualConfig = nextCfg)
+        }
+        nextPalName?.let { palName ->
+            VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_VISUAL_PALETTE_ID, palName)
+        }
     }
 
     // --- PC Folia Stage Bridge & Navidrome NAS ---
@@ -3499,9 +3653,11 @@ object SpatialPlayerRepository {
                     s.copy(
                         currentSource = if (switchToFoliaSource) MusicSourceType.PC_FOLIA_STAGE else s.currentSource,
                         tracks = if (shouldShow) list else s.tracks,
-                        statusBanner = if (list.isNotEmpty()) "已同步电脑端播放队列 ${list.size} 首" else "电脑端当前播放队列为空",
                     )
                 }
+                showTransientBanner(
+                    if (list.isNotEmpty()) "已同步电脑端播放队列 ${list.size} 首" else "电脑端当前播放队列为空",
+                )
             }.onFailure { err ->
                 _state.update { s ->
                     s.copy(
@@ -3520,7 +3676,8 @@ object SpatialPlayerRepository {
 
     fun connectToFoliaStage() {
         val st = _state.value.stageState
-        scope.launch {
+        stageConnectJob?.cancel()
+        stageConnectJob = scope.launch {
             _state.update { it.copy(stageState = it.stageState.copy(statusMessage = "正在检测 ${st.baseUrl}/stage/health …")) }
             val health = stageClient.checkHealth(st.baseUrl)
             if (health.isFailure) {
@@ -3605,6 +3762,8 @@ object SpatialPlayerRepository {
     }
 
     fun disconnectFoliaStage() {
+        stageConnectJob?.cancel()
+        stageConnectJob = null
         activeLyricFetchJob?.cancel()
         activeCoverCacheJob?.cancel()
         stageClient.disconnectWebSocket()
@@ -3629,10 +3788,12 @@ object SpatialPlayerRepository {
 
         val incomingTrack = snap.track
         if (incomingTrack == null) {
+            if (snap.positionMs != null) {
+                _telemetry.update { it.copy(positionMs = snap.positionMs) }
+            }
             _state.update { s ->
                 s.copy(
                     isPlaying = snap.isPlaying ?: s.isPlaying,
-                    positionMs = snap.positionMs ?: s.positionMs,
                     durationMs = snap.durationMs?.takeIf { it > 0L } ?: s.durationMs,
                 )
             }
@@ -3655,14 +3816,16 @@ object SpatialPlayerRepository {
         }
 
         val savedTrackOffset = libraryPersistence?.getTrackLyricOffsetMs(resolvedTrack.id) ?: 0L
+        val nextDur = (snap.durationMs ?: incomingTrack.durationMs).coerceAtLeast(1000L)
+        val nextPos = snap.positionMs ?: if (trackChanged) 0L else _telemetry.value.positionMs
+        _telemetry.update { it.copy(positionMs = nextPos, durationMs = nextDur) }
         _state.update { s ->
             s.copy(
                 currentTrack = resolvedTrack,
                 playingSourceTile = if (trackChanged) trackOriginTiles[resolvedTrack.id] else s.playingSourceTile,
                 isExternalStageDriven = true,
                 isPlaying = snap.isPlaying ?: s.isPlaying,
-                positionMs = snap.positionMs ?: if (trackChanged) 0L else s.positionMs,
-                durationMs = (snap.durationMs ?: incomingTrack.durationMs).coerceAtLeast(1000L),
+                durationMs = nextDur,
                 visualConfig = if (trackChanged) s.visualConfig.copy(lyricOffsetMs = savedTrackOffset) else s.visualConfig,
                 parsedLyrics = when {
                     parsedInline != null && parsedInline.isNotEmpty() -> parsedInline
@@ -3768,7 +3931,8 @@ object SpatialPlayerRepository {
             }
             return
         }
-        scope.launch {
+        subsonicConnectJob?.cancel()
+        subsonicConnectJob = scope.launch {
             _state.update { it.copy(subsonicConfig = it.subsonicConfig.copy(statusMessage = "正在连接 Navidrome…")) }
             val res = subsonicClient.pingAndLoadRandom(cfg)
             res.onSuccess { list ->
@@ -3797,38 +3961,333 @@ object SpatialPlayerRepository {
         }
     }
 
-    fun refreshLocalMusic(silent: Boolean = false) {
+    // --- YouTube Music Guest Mode, fnOS FnMusic & LX Music Custom Script Configuration ---
+
+    fun setYtmGuestEnabled(enabled: Boolean) {
+        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
+            ?.putBoolean("ytm_guest_enabled", enabled)
+            ?.apply()
+        _state.update { it.copy(ytmGuestEnabled = enabled) }
+        if (enabled && sourceRegistry?.getRunState(MusicSourceType.YOUTUBE_MUSIC) != SourceRunState.ENABLED) {
+            sourceRegistry?.setRunState(MusicSourceType.YOUTUBE_MUSIC, SourceRunState.ENABLED)
+            syncRegistryStateToUi()
+        }
+        showTransientBanner(if (enabled) "YouTube Music 访客直听已开启" else "YouTube Music 访客直听已关闭")
+        if (_state.value.currentSource == MusicSourceType.YOUTUBE_MUSIC) {
+            loadExploreWall(MusicSourceType.YOUTUBE_MUSIC, _state.value.exploreCategory)
+        }
+    }
+
+    fun updateFnMusicConfig(serverUrl: String, username: String, password: String) {
+        _state.update {
+            it.copy(
+                fnMusicConfig = it.fnMusicConfig.copy(
+                    serverUrl = serverUrl.trim(),
+                    username = username.trim(),
+                    password = password,
+                ),
+            )
+        }
+    }
+
+    fun connectFnMusic(serverUrl: String, username: String, password: String) {
+        val ctx = appContext ?: return
+        val cleanServer = serverUrl.trim()
+        val cleanUser = username.trim()
+        _state.update {
+            it.copy(
+                fnMusicConfig = it.fnMusicConfig.copy(
+                    serverUrl = cleanServer,
+                    username = cleanUser,
+                    password = password,
+                    statusMessage = "正在连接飞牛音乐…",
+                ),
+            )
+        }
+        fnConnectJob?.cancel()
+        fnConnectJob = scope.launch {
+            val res = fnMusicClient.login(ctx, cleanServer, cleanUser, password)
+            res.onSuccess { cfg ->
+                sourceRegistry?.setRunState(MusicSourceType.FN_MUSIC, SourceRunState.ENABLED)
+                syncRegistryStateToUi()
+                _state.update { it.copy(fnMusicConfig = cfg) }
+                showTransientBanner("飞牛音乐已连接：${cfg.nickname.ifBlank { cfg.username }}")
+                if (_state.value.currentSource == MusicSourceType.FN_MUSIC) {
+                    loadExploreWall(MusicSourceType.FN_MUSIC, _state.value.exploreCategory)
+                }
+            }.onFailure { err ->
+                val msg = err.message?.takeIf { it.isNotBlank() } ?: "飞牛音乐连接失败"
+                _state.update {
+                    it.copy(
+                        fnMusicConfig = it.fnMusicConfig.copy(
+                            connected = false,
+                            statusMessage = "连接失败：$msg",
+                        ),
+                    )
+                }
+                showTransientBanner("飞牛音乐登录失败：$msg")
+            }
+        }
+    }
+
+    fun disconnectFnMusic() {
+        val ctx = appContext ?: return
+        fnConnectJob?.cancel()
+        fnConnectJob = null
+        val prevCfg = _state.value.fnMusicConfig
+        fnMusicTracks = emptyList()
+        scope.launch {
+            fnMusicClient.logout(ctx, prevCfg)
+            val resetCfg = fnMusicClient.loadSavedConfig(ctx)
+            _state.update { s ->
+                s.copy(
+                    fnMusicConfig = resetCfg,
+                    tracks = if (s.currentSource == MusicSourceType.FN_MUSIC) emptyList() else s.tracks,
+                )
+            }
+            showTransientBanner("已断开飞牛音乐连接")
+            if (_state.value.currentSource == MusicSourceType.FN_MUSIC) {
+                loadExploreWall(MusicSourceType.FN_MUSIC, _state.value.exploreCategory)
+            }
+        }
+    }
+
+    private suspend fun importAndValidateLxScript(
+        ctx: Context,
+        rawText: String,
+        fileName: String,
+    ): Result<Pair<LxMusicScriptRecord, LxMusicConfig>> = runCatching {
+        val code = LxMusicScriptStore.normalizeLxScript(rawText)
+        LxMusicScriptStore.validateLxScript(code).getOrThrow()
+
+        val cleanFileName = fileName.trim().ifBlank { "custom.js" }.take(120)
+        val fallbackName = cleanFileName.substringBeforeLast('.').ifBlank { "LX Script" }
+        val header = LxMusicScriptStore.parseLxHeader(code, fallbackName)
+        val existingScripts = withContext(Dispatchers.IO) { lxScriptStore.loadConfig(ctx).scripts }
+        val reuseId = existingScripts.firstOrNull { existing ->
+            !cleanFileName.equals("custom.js", ignoreCase = true) &&
+                existing.fileName.equals(cleanFileName, ignoreCase = true) &&
+                existing.name.equals(header.name, ignoreCase = true)
+        }?.id ?: java.util.UUID.randomUUID().toString()
+
+        val provisional = LxMusicScriptRecord(
+            id = reuseId,
+            name = header.name,
+            version = header.version.ifBlank { "1.0.0" },
+            author = header.author,
+            description = header.description,
+            homepage = header.homepage,
+            fileName = cleanFileName,
+        )
+
+        val declaredSources = lxSandbox.validateAndLoadScript(ctx, code, provisional).getOrThrow()
+        val finalRecord = LxMusicScriptStore.buildScriptRecord(
+            code = code,
+            fileName = cleanFileName,
+            declaredSources = declaredSources,
+            id = provisional.id,
+        )
+        val platformActions = declaredSources.mapValues { (_, pair) -> pair.first }
+        val savedCfg = withContext(Dispatchers.IO) {
+            lxScriptStore.saveScript(ctx, finalRecord, code, platformActions)
+        }
+        finalRecord to savedCfg
+    }
+
+    fun importLxScriptFromText(rawText: String, fileName: String = "custom.js") {
+        val ctx = appContext ?: return
+        if (rawText.isBlank()) {
+            val msg = "LX 音源脚本内容不能为空"
+            _state.update { it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = msg)) }
+            showTransientBanner(msg)
+            return
+        }
+        scope.launch {
+            _state.update {
+                it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = "正在沙盒校验 LX 音源脚本…"))
+            }
+            val res = importAndValidateLxScript(ctx, rawText, fileName)
+            res.onSuccess { (record, savedCfg) ->
+                sourceRegistry?.setRunState(MusicSourceType.LX_MUSIC, SourceRunState.ENABLED)
+                syncRegistryStateToUi()
+                _state.update { it.copy(lxMusicConfig = savedCfg) }
+                val platformsText = record.supportedPlatforms
+                    .joinToString("/") { LxMusicScriptStore.platformShortName(it) }
+                showTransientBanner("已导入 LX 音源「${record.name}」（$platformsText）")
+                if (_state.value.currentSource == MusicSourceType.LX_MUSIC) {
+                    loadExploreWall(MusicSourceType.LX_MUSIC, _state.value.exploreCategory)
+                }
+            }.onFailure { err ->
+                val msg = err.message?.takeIf { it.isNotBlank() } ?: "LX 脚本校验失败"
+                _state.update {
+                    it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = "导入失败：$msg"))
+                }
+                showTransientBanner("LX 脚本导入失败：$msg")
+            }
+        }
+    }
+
+    fun importLxScriptFromUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            val msg = "请输入 LX 音源脚本链接"
+            _state.update { it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = msg)) }
+            showTransientBanner(msg)
+            return
+        }
+        scope.launch {
+            _state.update {
+                it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = "正在下载 LX 音源脚本…"))
+            }
+            val dlRes = lxScriptStore.downloadScriptFromUrl(trimmed)
+            dlRes.onSuccess { (fileName, rawText) ->
+                importLxScriptFromText(rawText, fileName)
+            }.onFailure { err ->
+                val msg = err.message?.takeIf { it.isNotBlank() } ?: "下载脚本失败"
+                _state.update {
+                    it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = "下载失败：$msg"))
+                }
+                showTransientBanner("LX 脚本下载失败：$msg")
+            }
+        }
+    }
+
+    fun scanExternalLxScripts() {
         val ctx = appContext ?: return
         scope.launch {
+            _state.update {
+                it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = "正在扫描外部 LX 脚本目录…"))
+            }
+            val files = withContext(Dispatchers.IO) { lxScriptStore.scanExternalScriptsDir() }
+            if (files.isEmpty()) {
+                val msg = "未在 ${LxMusicScriptStore.EXTERNAL_SCRIPTS_DIR} 找到 .js/.json 音源脚本"
+                _state.update { it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = msg)) }
+                showTransientBanner(msg)
+                return@launch
+            }
+            var okCount = 0
+            var failCount = 0
+            var lastError: String? = null
+            var latestCfg = _state.value.lxMusicConfig
+            for (file in files) {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                }
+                if (raw.isNullOrBlank()) {
+                    failCount++
+                    lastError = "${file.name} 内容为空"
+                    continue
+                }
+                val res = importAndValidateLxScript(ctx, raw, file.name)
+                res.onSuccess { (_, cfg) ->
+                    okCount++
+                    latestCfg = cfg
+                }.onFailure { err ->
+                    failCount++
+                    lastError = "${file.name}: ${err.message ?: "校验失败"}"
+                }
+            }
+            if (okCount > 0) {
+                sourceRegistry?.setRunState(MusicSourceType.LX_MUSIC, SourceRunState.ENABLED)
+                syncRegistryStateToUi()
+                val summary = if (failCount > 0) {
+                    "已导入 $okCount 个 LX 脚本（$failCount 个失败）"
+                } else {
+                    "已导入 $okCount 个 LX 音源脚本"
+                }
+                _state.update {
+                    it.copy(
+                        lxMusicConfig = latestCfg.copy(
+                            statusMessage = if (failCount > 0) "${latestCfg.statusMessage} · $failCount 个失败" else latestCfg.statusMessage,
+                        ),
+                    )
+                }
+                showTransientBanner(summary)
+                if (_state.value.currentSource == MusicSourceType.LX_MUSIC) {
+                    loadExploreWall(MusicSourceType.LX_MUSIC, _state.value.exploreCategory)
+                }
+            } else {
+                val msg = "扫描到 ${files.size} 个文件但全部校验失败：${lastError ?: "非有效 LX 脚本"}"
+                _state.update { it.copy(lxMusicConfig = it.lxMusicConfig.copy(statusMessage = msg)) }
+                showTransientBanner(msg)
+            }
+        }
+    }
+
+    fun selectLxScript(scriptId: String) {
+        val ctx = appContext ?: return
+        val updated = lxScriptStore.selectScript(ctx, scriptId)
+        lxSandbox.reset()
+        _state.update { it.copy(lxMusicConfig = updated) }
+        val activeName = updated.activeScript?.name ?: scriptId
+        showTransientBanner("已切换 LX 音源：$activeName")
+        if (_state.value.currentSource == MusicSourceType.LX_MUSIC) {
+            loadExploreWall(MusicSourceType.LX_MUSIC, _state.value.exploreCategory)
+        }
+    }
+
+    fun setLxActivePlatform(platform: String) {
+        val ctx = appContext ?: return
+        val updated = lxScriptStore.setActivePlatform(ctx, platform)
+        _state.update { it.copy(lxMusicConfig = updated) }
+        showTransientBanner("LX 曲库平台：${LxMusicScriptStore.platformDisplayName(updated.activePlatform)}")
+        if (_state.value.currentSource == MusicSourceType.LX_MUSIC) {
+            loadExploreWall(MusicSourceType.LX_MUSIC, _state.value.exploreCategory)
+        }
+    }
+
+    fun removeLxScript(scriptId: String) {
+        val ctx = appContext ?: return
+        val updated = lxScriptStore.removeScript(ctx, scriptId)
+        lxSandbox.reset()
+        if (!updated.connected) {
+            lxMusicTracks = emptyList()
+        }
+        _state.update { s ->
+            s.copy(
+                lxMusicConfig = updated,
+                tracks = if (!updated.connected && s.currentSource == MusicSourceType.LX_MUSIC) emptyList() else s.tracks,
+            )
+        }
+        showTransientBanner("已移除 LX 音源脚本")
+        if (_state.value.currentSource == MusicSourceType.LX_MUSIC) {
+            loadExploreWall(MusicSourceType.LX_MUSIC, _state.value.exploreCategory)
+        }
+    }
+
+    fun refreshLocalMusic(silent: Boolean = false) {
+        val ctx = appContext ?: return
+        localScanJob?.cancel()
+        localScanJob = scope.launch {
             val found = LocalDeviceMusicScanner.scan(ctx)
             localTracks = found
+            var wasLocalView = false
             _state.update { s ->
                 val isLocalView = s.currentSource == MusicSourceType.LOCAL_DEVICE &&
                     s.exploreCategory !in listOf(ExploreCategory.LIKED, ExploreCategory.PINNED, ExploreCategory.RECENT)
-                val nextBanner = when {
-                    isLocalView && found.isEmpty() -> EMPTY_BANNER_LOCAL
-                    isLocalView && !silent -> "已扫描头显本地曲目 ${found.size} 首"
-                    !silent -> "已扫描头显本地曲目 ${found.size} 首"
-                    isLocalView && found.isNotEmpty() -> clearIfEmptySourceBanner(s.statusBanner)
-                    else -> s.statusBanner
-                }
-                s.copy(
-                    tracks = if (s.currentSource == MusicSourceType.LOCAL_DEVICE) found else s.tracks,
-                    exploreTiles = if (isLocalView) buildFallbackTilesFromTracks(MusicSourceType.LOCAL_DEVICE, found) else s.exploreTiles,
-                    isLoadingExplore = if (isLocalView) false else s.isLoadingExplore,
-                    statusBanner = nextBanner,
+                wasLocalView = isLocalView
+                recomputeStatusBanner(
+                    s.copy(
+                        tracks = if (s.currentSource == MusicSourceType.LOCAL_DEVICE) found else s.tracks,
+                        exploreTiles = if (isLocalView) buildFallbackTilesFromTracks(MusicSourceType.LOCAL_DEVICE, found) else s.exploreTiles,
+                        isLoadingExplore = if (isLocalView) false else s.isLoadingExplore,
+                        exploreEmptyNotice = if (isLocalView) {
+                            if (found.isEmpty()) EMPTY_BANNER_LOCAL else null
+                        } else {
+                            s.exploreEmptyNotice
+                        },
+                    ),
                 )
+            }
+            if (!silent && (!wasLocalView || found.isNotEmpty())) {
+                showTransientBanner("已扫描头显本地曲目 ${found.size} 首")
             }
             // Background online cover matching for coverless local tracks (capped at 12 per scan)
             val needCovers = found.filter { it.coverUrl.isNullOrBlank() }.take(12)
-            if (needCovers.isNotEmpty()) {
-                scope.launch {
-                    for (item in needCovers) {
-                        val matched = resolveOnlineCoverForLocalTrack(ctx, item)
-                        if (!matched.isNullOrBlank()) {
-                            applyResolvedLocalCover(item.id, matched)
-                        }
-                    }
+            for (item in needCovers) {
+                val matched = resolveOnlineCoverForLocalTrack(ctx, item)
+                if (!matched.isNullOrBlank()) {
+                    applyResolvedLocalCover(item.id, matched)
                 }
             }
         }
@@ -3842,9 +4301,7 @@ object SpatialPlayerRepository {
     // --- v1.1 Chrome Theme, Subtitle/Sanitizer Toggles, Manual Lyric Search, Artist View & Custom Playlists ---
 
     fun setChromeThemeMode(mode: ChromeThemeMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("chrome_theme_mode", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_CHROME_THEME_MODE, mode.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(chromeThemeMode = mode)) }
         showTransientBanner("界面外观主题：${mode.displayName}")
     }
@@ -3858,325 +4315,253 @@ object SpatialPlayerRepository {
     }
 
     fun setShowTranslation(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("show_translation", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SHOW_TRANSLATION, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(showTranslation = enabled)) }
         showTransientBanner(if (enabled) "歌词中文译文：已显示" else "歌词中文译文：已隐藏")
     }
 
     fun setShowPhonetic(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("show_phonetic", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SHOW_PHONETIC, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(showPhonetic = enabled)) }
         showTransientBanner(if (enabled) "歌词音译/罗马音：已显示" else "歌词音译/罗马音：已隐藏")
     }
 
     fun setShowHarmonySubtitle(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("show_harmony_subtitle", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SHOW_HARMONY_SUBTITLE, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(showHarmonySubtitle = enabled)) }
         showTransientBanner(if (enabled) "顶部伴唱/和声字幕：已显示" else "顶部伴唱/和声字幕：已隐藏")
     }
 
     fun setShowNowPlayingCard(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("show_now_playing_card", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SHOW_NOW_PLAYING_CARD, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(showNowPlayingCard = enabled)) }
         showTransientBanner(if (enabled) "切歌报幕卡片：已开启" else "切歌报幕卡片：已关闭")
     }
 
     fun setHandwritingEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_handwriting_enabled", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_HANDWRITING_ENABLED, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(handwritingEnabled = enabled)) }
         showTransientBanner(if (enabled) "汉字笔顺手写生成：已开启" else "汉字笔顺手写生成：已关闭")
     }
 
     fun setMirrorLayoutEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_mirror_layout_enabled", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_MIRROR_LAYOUT_ENABLED, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(mirrorLayoutEnabled = enabled)) }
         showTransientBanner(if (enabled) "左右镜像构图：已开启" else "左右镜像构图：已恢复默认")
     }
 
     fun setPendoloHubView(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_pendolo_hub_view", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_PENDOLO_HUB_VIEW, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(pendoloHubView = enabled)) }
         showTransientBanner(if (enabled) "时计轮轴俯视视角：已开启" else "时计轮轴俯视视角：已关闭")
     }
 
     fun setFilmPostProcessEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_film_post_process", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_FILM_POST_PROCESS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(filmPostProcessEnabled = enabled)) }
         showTransientBanner(if (enabled) "胶片颗粒与转场后处理：已开启" else "胶片颗粒与转场后处理：已关闭")
     }
 
     fun setMetaphorNegative(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_metaphor_negative", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_METAPHOR_NEGATIVE, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(metaphorNegative = enabled)) }
         showTransientBanner(if (enabled) "隐喻胶片负片：已开启" else "隐喻胶片正片：已切换")
     }
 
     fun setMachiScene(preset: MachiScenePreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_machi_scene", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MACHI_SCENE, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(machiScene = preset)) }
         showTransientBanner("町景街区：${preset.displayName}")
     }
 
     fun setMachiWeather(preset: MachiWeatherPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_machi_weather", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MACHI_WEATHER, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(machiWeather = preset)) }
         showTransientBanner("町景天气：${preset.displayName}")
     }
 
     fun setNebbiaScene(preset: NebbiaScenePreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_nebbia_scene", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_NEBBIA_SCENE, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(nebbiaScene = preset)) }
         showTransientBanner("雾笺玻璃景致：${preset.displayName}")
     }
 
     fun setTuneScene(preset: TuneScenePreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_tune_scene", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_TUNE_SCENE, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(tuneScene = preset)) }
         showTransientBanner("调谐远景：${preset.displayName}")
     }
 
     fun setTuneCharacter(preset: TuneCharacterPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_tune_character", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_TUNE_CHARACTER, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(tuneCharacter = preset)) }
         showTransientBanner("调谐律动角色：${preset.displayName}")
     }
 
     fun setTiltColorPreset(preset: TiltColorPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_tilt_color", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_TILT_COLOR, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(tiltColorPreset = preset)) }
         showTransientBanner("倾诉撞色：${preset.displayName}")
     }
 
     fun setHanabiColorPreset(preset: HanabiColorPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_hanabi_color", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_HANABI_COLOR, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(hanabiColorPreset = preset)) }
         showTransientBanner("花火配色：${preset.displayName}")
     }
 
     fun setMonetPortraitStyle(style: MonetPortraitStyle) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_monet_portrait_style", style.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MONET_PORTRAIT_STYLE, style.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(monetPortraitStyle = style)) }
         showTransientBanner("莫奈肖像画框：${style.displayName}")
     }
 
     fun setStageFollowsChromeTheme(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("stage_follows_chrome_theme", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_STAGE_FOLLOWS_CHROME_THEME, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(stageFollowsChromeTheme = enabled)) }
         showTransientBanner(if (enabled) "舞台配色跟随外观：已开启" else "舞台配色跟随外观：已关闭（固定深色舞台）")
     }
 
     fun setNomandOriginalColors(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("nomand_original_colors", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_NOMAND_ORIGINAL_COLORS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(nomandOriginalColors = enabled)) }
         showTransientBanner(if (enabled) "漫游保留封面原色：已开启" else "漫游保留封面原色：已关闭")
     }
 
     fun setSoraBlank(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("sora_blank", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SORA_BLANK, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(soraBlank = enabled)) }
         showTransientBanner(if (enabled) "空·纯静背景：已开启" else "空·纯静背景：已关闭")
     }
 
+    fun setBackgroundOverlayEnabled(enabled: Boolean) {
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_BG_READABILITY_OVERLAY_ENABLED, enabled)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(backgroundOverlayEnabled = enabled)) }
+        showTransientBanner(if (enabled) "可读性叠色：已开启" else "可读性叠色：已关闭")
+    }
+
+    fun setBackgroundOverlayOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0f, 1f)
+        VisualConfigPrefsStore.putFloat(appContext, VisualConfigPrefsStore.KEY_BG_READABILITY_OVERLAY_OPACITY, clamped)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(backgroundOverlayOpacity = clamped)) }
+    }
+
     fun setLyricFontStyle(style: LyricFontStyle) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_lyric_font_style", style.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_LYRIC_FONT_STYLE, style.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(lyricFontStyle = style)) }
         showTransientBanner("歌词字体风格：${style.displayName}")
     }
 
     fun setAnimationIntensity(intensity: LyricAnimationIntensity) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_animation_intensity", intensity.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_ANIMATION_INTENSITY, intensity.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(animationIntensity = intensity)) }
         showTransientBanner("动画律动强度：${intensity.displayName}")
     }
 
     fun setLumiereTrailsEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_lumiere_trails", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_LUMIERE_TRAILS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(lumiereTrailsEnabled = enabled)) }
     }
 
     fun setLumiereColorMix(preset: LumiereColorMixPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_lumiere_color_mix", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_LUMIERE_COLOR_MIX, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(lumiereColorMix = preset)) }
         showTransientBanner("绘光混色：${preset.displayName}")
     }
 
     fun setCappellaAvatarSource(source: CappellaAvatarSource) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_cappella_avatar", source.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_CAPPELLA_AVATAR, source.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(cappellaAvatarSource = source)) }
         showTransientBanner("群唱头像来源：${source.displayName}")
     }
 
     fun setCappellaShowEmoji(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_cappella_emoji", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_CAPPELLA_EMOJI, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(cappellaShowEmoji = enabled)) }
     }
 
     fun setMachiTimeOfDay(preset: MachiTimePreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_machi_time", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MACHI_TIME, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(machiTimeOfDay = preset)) }
         showTransientBanner("町景时段：${preset.displayName}")
     }
 
     fun setMachiMotionEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_machi_motion", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_MACHI_MOTION, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(machiMotionEnabled = enabled)) }
     }
 
     fun setNebbiaAppear(preset: NebbiaAppearPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_nebbia_appear", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_NEBBIA_APPEAR, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(nebbiaAppear = preset)) }
         showTransientBanner("雾笺出现方式：${preset.displayName}")
     }
 
     fun setNebbiaFade(preset: NebbiaFadePreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_nebbia_fade", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_NEBBIA_FADE, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(nebbiaFade = preset)) }
         showTransientBanner("雾笺消散方式：${preset.displayName}")
     }
 
     fun setMetaphorFlipPaperInk(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_metaphor_flip_paper_ink", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_METAPHOR_FLIP_PAPER_INK, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(metaphorFlipPaperInk = enabled)) }
     }
 
     fun setMetaphorTransitionsEnabled(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_metaphor_transitions", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_METAPHOR_TRANSITIONS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(metaphorTransitionsEnabled = enabled)) }
     }
 
     fun setTemperaColorMode(mode: TemperaColorMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_tempera_color", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_TEMPERA_COLOR, mode.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(temperaColorMode = mode)) }
         showTransientBanner("凝彩色彩模式：${mode.displayName}")
     }
 
     fun setTemperaWholeLine(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_tempera_whole_line", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_TEMPERA_WHOLE_LINE, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(temperaWholeLine = enabled)) }
     }
 
     fun setFumeTrackingMode(mode: FumeTrackingMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_fume_tracking", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_FUME_TRACKING, mode.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(fumeTrackingMode = mode)) }
         showTransientBanner("浮名镜头追焦：${mode.displayName}")
     }
 
     fun setFumeShowPrintMarks(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_fume_print_marks", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_FUME_PRINT_MARKS, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(fumeShowPrintMarks = enabled)) }
     }
 
     fun setCladdaghShowAxisLine(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_claddagh_axis_line", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_CLADDAGH_AXIS_LINE, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(claddaghShowAxisLine = enabled)) }
     }
 
     fun setClassicWordRotation(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_classic_word_rotation", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_CLASSIC_WORD_ROTATION, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(classicWordRotation = enabled)) }
     }
 
     fun setPartitaShowGuideLines(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_partita_guide_lines", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_PARTITA_GUIDE_LINES, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(partitaShowGuideLines = enabled)) }
     }
 
     fun setSonnetShowGuide(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_sonnet_guide", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SONNET_GUIDE, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(sonnetShowGuide = enabled)) }
     }
 
     fun setMonetShowPortrait(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_monet_show_portrait", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_MONET_SHOW_PORTRAIT, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(monetShowPortrait = enabled)) }
     }
 
     fun setMonetAudioVis(preset: MonetAudioVisPreset) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_monet_audio_vis", preset.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MONET_AUDIO_VIS, preset.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(monetAudioVis = preset)) }
         showTransientBanner("莫奈音频波形：${preset.displayName}")
     }
@@ -4322,11 +4707,15 @@ object SpatialPlayerRepository {
             rawLines,
             enabled = _state.value.visualConfig.filterLyricCredits,
         )
+        val liveAdjustedPos = (_telemetry.value.positionMs - _state.value.visualConfig.lyricOffsetMs).coerceAtLeast(0L)
+        val resolvedActive = LyricParser.resolveActiveState(sanitized, liveAdjustedPos)
+        _telemetry.value = _telemetry.value.copy(activeLyric = resolvedActive)
         _state.update {
             it.copy(
                 parsedLyrics = sanitized,
                 isPureMusicTrack = pureMusic,
                 lyricFormatLabel = if (pureMusic) "纯音乐" else formatLabel,
+                activeLyric = resolvedActive,
             )
         }
         bumpClockSyncEpoch()
@@ -4334,9 +4723,7 @@ object SpatialPlayerRepository {
     }
 
     fun setFilterLyricCredits(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("filter_lyric_credits", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_FILTER_LYRIC_CREDITS, enabled)
         val reprojected = if (rawCurrentTrackLyrics.isNotEmpty()) {
             LyricSanitizer.sanitize(rawCurrentTrackLyrics, enabled = enabled)
         } else {
@@ -4375,16 +4762,22 @@ object SpatialPlayerRepository {
                 durationMsHint = track?.durationMs ?: 0L,
                 allowQq = canUseSourceForRescueOrMatching(MusicSourceType.QQ_MUSIC),
                 allowKuGou = canUseSourceForRescueOrMatching(MusicSourceType.KUGOU_MUSIC),
+                allowBodian = canUseSourceForRescueOrMatching(MusicSourceType.BODIAN_MUSIC),
+                allowNetEase = canUseSourceForRescueOrMatching(MusicSourceType.NETEASE_CLOUD) ||
+                    track?.sourceType == MusicSourceType.NETEASE_CLOUD,
                 allowAmll = true,
                 allowLrcLib = true,
+                preferredTrack = track,
             )
             _state.update {
                 it.copy(
                     isSearchingLyrics = false,
                     lyricCandidates = found,
-                    statusBanner = if (found.isEmpty()) "未找到「$effectiveQuery」的候选歌词" else "找到 ${found.size} 个歌词候选版本",
                 )
             }
+            showTransientBanner(
+                if (found.isEmpty()) "未找到「$effectiveQuery」的候选歌词" else "找到 ${found.size} 个歌词候选版本",
+            )
         }
     }
 
@@ -4452,14 +4845,20 @@ object SpatialPlayerRepository {
             showTransientBanner("当前歌曲暂无可检索的歌手信息")
             return
         }
+        fun canSearchArtistOn(src: MusicSourceType): Boolean {
+            val desc = FoliaSourcePluginRegistry.descriptorFor(src)
+            if (!desc.supportsArtistSearch) return false
+            return when (src) {
+                MusicSourceType.FN_MUSIC,
+                MusicSourceType.LX_MUSIC -> FoliaSourcePluginRegistry.isSourceReady(src, s)
+                MusicSourceType.YOUTUBE_MUSIC ->
+                    sourceRegistry?.getRunState(src) == SourceRunState.ENABLED
+                else -> canUseSourceForRescueOrMatching(src)
+            }
+        }
         val targetSource = preferredSource
-            ?: s.currentTrack?.sourceType?.takeIf {
-                it in listOf(MusicSourceType.QQ_MUSIC, MusicSourceType.KUGOU_MUSIC, MusicSourceType.NETEASE_CLOUD) &&
-                    canUseSourceForRescueOrMatching(it)
-            }
-            ?: s.currentSource.takeIf {
-                it in listOf(MusicSourceType.QQ_MUSIC, MusicSourceType.KUGOU_MUSIC, MusicSourceType.NETEASE_CLOUD)
-            }
+            ?: s.currentTrack?.sourceType?.takeIf(::canSearchArtistOn)
+            ?: s.currentSource.takeIf(::canSearchArtistOn)
             ?: MusicSourceType.QQ_MUSIC
 
         val placeholderTile = PlaylistTile(
@@ -4485,6 +4884,10 @@ object SpatialPlayerRepository {
             val found = when (targetSource) {
                 MusicSourceType.QQ_MUSIC -> qqClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
                 MusicSourceType.KUGOU_MUSIC -> kugouClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
+                MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.searchTracks(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
+                MusicSourceType.YOUTUBE_MUSIC -> ytmClient.searchTracks(ctx, rawArtist, limit = 25).getOrDefault(emptyList())
+                MusicSourceType.FN_MUSIC -> fnMusicClient.searchTracks(_state.value.fnMusicConfig, rawArtist, limit = 30).getOrDefault(emptyList())
+                MusicSourceType.LX_MUSIC -> lxCatalogClient.searchSongs(_state.value.lxMusicConfig.activePlatform, rawArtist, limit = 30).getOrDefault(emptyList())
                 MusicSourceType.NETEASE_CLOUD -> netEaseClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
                 else -> localTracks.filter { it.artist.contains(rawArtist, ignoreCase = true) }
             }.ifEmpty {
@@ -4495,17 +4898,24 @@ object SpatialPlayerRepository {
                 coverUrl = found.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl ?: placeholderTile.coverUrl,
                 preloadedTracks = found,
             )
+            var didApply = false
             _state.update { cur ->
                 if (cur.expandedTile?.id == placeholderTile.id) {
+                    didApply = true
                     cur.copy(
                         expandedTile = updatedTile,
                         expandedTileTracks = found,
                         isLoadingExpandedTile = false,
-                        statusBanner = if (found.isEmpty()) "未检索到「$rawArtist」的相关曲目" else "已展开歌手「$rawArtist」热门单曲 ${found.size} 首",
                     )
                 } else {
                     cur
                 }
+            }
+            if (didApply) {
+                showTransientBanner(
+                    if (found.isEmpty()) "未检索到「$rawArtist」的相关曲目"
+                    else "已展开歌手「$rawArtist」热门单曲 ${found.size} 首",
+                )
             }
         }
     }
@@ -5051,6 +5461,7 @@ object SpatialPlayerRepository {
             s.copy(
                 installedVisualMods = store.listInstalledMods(),
                 foliumModParams = store.getAllParams(),
+                foliumModSurfaceOverrides = store.getSurfaceOverrides(),
                 activeModVisualizerId = if (clearViz) null else s.activeModVisualizerId,
                 activeModBackgroundId = if (clearBg) null else s.activeModBackgroundId,
             )
@@ -5088,25 +5499,81 @@ object SpatialPlayerRepository {
         _state.update { it.copy(foliumModParams = store.getAllParams()) }
     }
 
+    fun setFoliumModSurfaceOverride(modId: String, override: FoliumModSurfaceOverride) {
+        val store = visualModStore ?: return
+        store.setSurfaceOverride(modId, override)
+        val modName = _state.value.installedVisualMods.firstOrNull { it.id == modId }?.name ?: modId
+        _state.update { it.copy(foliumModSurfaceOverrides = store.getSurfaceOverrides()) }
+        showTransientBanner("模组图层策略（$modName）：${override.shortLabel}")
+    }
+
+    fun cycleFoliumModSurfaceOverride(modId: String) {
+        val cur = _state.value.foliumModSurfaceOverrides[modId] ?: FoliumModSurfaceOverride.AUTO
+        setFoliumModSurfaceOverride(modId, cur.cycleNext())
+    }
+
     fun updateFoliumRegistrySnapshot(rawJson: String) {
         val snapshot = FoliumVisualModStore.parseRegistrySnapshotJson(rawJson)
         scope.launch {
+            var clearedViz = false
+            var clearedBg = false
             _state.update { s ->
                 val activeVizValid = s.activeModVisualizerId == null ||
                     snapshot.visualizers.any { it.fullId == s.activeModVisualizerId }
                 val activeBgValid = s.activeModBackgroundId == null ||
                     snapshot.backgrounds.any { it.fullId == s.activeModBackgroundId }
+                clearedViz = !activeVizValid
+                clearedBg = !activeBgValid
                 val updatedMods = s.installedVisualMods.map { mod ->
                     mod.copy(errorMessage = snapshot.modErrors[mod.id])
                 }
                 s.copy(
                     foliumRegistry = snapshot,
                     installedVisualMods = updatedMods,
-                    activeModVisualizerId = if (activeVizValid) s.activeModVisualizerId else s.activeModVisualizerId,
-                    activeModBackgroundId = if (activeBgValid) s.activeModBackgroundId else s.activeModBackgroundId,
+                    activeModVisualizerId = if (activeVizValid) s.activeModVisualizerId else null,
+                    activeModBackgroundId = if (activeBgValid) s.activeModBackgroundId else null,
                 )
             }
+            if (clearedViz || clearedBg) {
+                appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()?.apply {
+                    if (clearedViz) remove("active_mod_visualizer_id")
+                    if (clearedBg) remove("active_mod_background_id")
+                }?.apply()
+            }
         }
+    }
+
+    private var lastOptimizedModPerfMode: FoliumModPerformanceMode = FoliumModPerformanceMode.BALANCED
+
+    fun setFoliumModPerformanceMode(mode: FoliumModPerformanceMode) {
+        if (mode.isOptimized) {
+            lastOptimizedModPerfMode = mode
+        }
+        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
+            ?.putString("folium_mod_perf_mode", mode.id)
+            ?.apply {
+                if (mode.isOptimized) {
+                    putString("folium_mod_perf_last_optimized", mode.id)
+                }
+            }
+            ?.apply()
+        _state.update { it.copy(foliumModPerformanceMode = mode) }
+        showTransientBanner(
+            if (mode.isOptimized) {
+                "社区模组性能优化：${mode.displayName}"
+            } else {
+                "社区模组性能优化：已关闭（原生 2.0×）"
+            },
+        )
+    }
+
+    fun setOptimizeCommunityModPerformance(enabled: Boolean) {
+        val target = if (enabled) {
+            lastOptimizedModPerfMode.takeIf { it.isOptimized } ?: FoliumModPerformanceMode.BALANCED
+        } else {
+            FoliumModPerformanceMode.NATIVE
+        }
+        setFoliumModPerformanceMode(target)
     }
 
     fun buildFoliumModsBootstrapJson(): String {
@@ -5116,6 +5583,7 @@ object SpatialPlayerRepository {
             visualModsEnabled = s.visualModsEnabled,
             activeModVizId = s.activeModVisualizerId,
             activeModBgId = s.activeModBackgroundId,
+            perfMode = s.foliumModPerformanceMode,
         )
     }
 
@@ -5247,12 +5715,12 @@ object SpatialPlayerRepository {
     }
 
     private val modPreviewHttpClient: okhttp3.OkHttpClient by lazy {
-        okhttp3.OkHttpClient.Builder()
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        FoliaHttpClients.newClient(
+            connectTimeoutSec = 5L,
+            readTimeoutSec = 6L,
+            callTimeoutSec = 8L,
+            followRedirects = true,
+        )
     }
 
     private fun downloadModPreviewImage(modDir: File, previewUrl: String) {
@@ -5289,7 +5757,7 @@ object SpatialPlayerRepository {
         }
     }
 
-    private fun installMarketModByIdAndSelect(
+    internal fun installMarketModByIdAndSelect(
         modId: String,
         preferredVisualizerFullId: String?,
     ) {
@@ -5329,11 +5797,9 @@ object SpatialPlayerRepository {
     // --- Playback Extras: Finite Wall, Fade, Round Shuffle, Auto-Skip, Speed, EQ, Notes, AI Quick Edit ---
 
     fun setBravaisFiniteWallMode(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("bravais_finite_wall_mode", enabled)
-            ?.apply()
+        // Session-only toggle: cold starts always default to 有限墙模式 OFF.
         _state.update { it.copy(bravaisFiniteWallMode = enabled) }
-        showTransientBanner(if (enabled) "有限墙模式：已开启（去重 + 渐暗灰砖）" else "有限墙模式：已关闭（无限平铺）")
+        showTransientBanner(if (enabled) "有限墙模式：已开启（去重 + 渐暗灰块）" else "有限墙模式：已关闭（无限平铺）")
     }
 
     fun setPlaybackFadeEnabled(enabled: Boolean) {
@@ -5384,81 +5850,194 @@ object SpatialPlayerRepository {
         showTransientBanner(if (enabled) "睡眠定时：播完当前曲目后暂停" else "睡眠定时：已取消播完暂停")
     }
 
-    private fun persistAudioEqState(eq: AudioEqState) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("audio_eq_enabled", eq.enabled)
-            ?.putString("audio_eq_preset", eq.preset.id)
-            ?.putString("audio_eq_bands_db", eq.bandGainsDb.joinToString(","))
-            ?.putInt("audio_eq_bass_boost", eq.bassBoostStrength)
-            ?.putInt("audio_eq_loudness", eq.loudnessGainMb)
-            ?.apply()
+    private fun syncAudioFxPlaybackRuntime() {
+        val s = _state.value
+        val playing = s.isPlaying && usingPreparedMediaPlayer && mediaPlayer != null
+        val effectiveVol = if (s.isMuted) 0f else s.appVolume.coerceIn(0f, 1f)
+        audioFxController.updatePlaybackContext(isPlaying = playing, effectiveVolume = effectiveVol)
+
+        val wow = if (s.audioEqState.enabled) s.audioEqState.effects.wow.coerceIn(0f, 1f) else 0f
+        if (playing && wow > 0.01f) {
+            if (wowFlutterJob?.isActive != true) {
+                wowFlutterJob = tickerScope.launch {
+                    val startNs = System.nanoTime()
+                    while (isActive) {
+                        val cur = _state.value
+                        val mp = mediaPlayer
+                        val activeWow = if (cur.audioEqState.enabled) cur.audioEqState.effects.wow.coerceIn(0f, 1f) else 0f
+                        if (!cur.isPlaying || !usingPreparedMediaPlayer || mp == null || activeWow <= 0.01f) {
+                            break
+                        }
+                        val tSec = (System.nanoTime() - startNs) / 1_000_000_000.0
+                        val slowWow = kotlin.math.sin(tSec * 2.0 * kotlin.math.PI * 0.58)
+                        val fastFlutter = kotlin.math.sin(tSec * 2.0 * kotlin.math.PI * 5.60) * 0.28
+                        val pitchDelta = ((slowWow + fastFlutter) * 0.024 * activeWow).toFloat()
+                        val targetPitch = (1.0f + pitchDelta).coerceIn(0.92f, 1.08f)
+                        val targetSpeed = cur.playbackSpeed.coerceIn(0.5f, 2.0f)
+                        runCatching {
+                            if (mediaPlayer === mp && usingPreparedMediaPlayer) {
+                                mp.playbackParams = mp.playbackParams.setSpeed(targetSpeed).setPitch(targetPitch)
+                            }
+                        }
+                        delay(60L)
+                    }
+                    // Restore neutral pitch cleanly on exit
+                    val mp = mediaPlayer
+                    if (mp != null && usingPreparedMediaPlayer) {
+                        runCatching {
+                            mp.playbackParams = mp.playbackParams
+                                .setSpeed(_state.value.playbackSpeed.coerceIn(0.5f, 2.0f))
+                                .setPitch(1.0f)
+                        }
+                    }
+                }
+            }
+        } else {
+            wowFlutterJob?.cancel()
+            wowFlutterJob = null
+            val mp = mediaPlayer
+            if (mp != null && usingPreparedMediaPlayer) {
+                runCatching {
+                    val curParams = mp.playbackParams
+                    if (kotlin.math.abs(curParams.pitch - 1.0f) > 0.002f) {
+                        mp.playbackParams = curParams
+                            .setSpeed(s.playbackSpeed.coerceIn(0.5f, 2.0f))
+                            .setPitch(1.0f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyAndPersistEq(next: AudioEqState) {
+        _state.update { it.copy(audioEqState = next) }
+        AudioEqPrefsStore.save(appContext, next)
+        audioFxController.apply(next)
+        syncAudioFxPlaybackRuntime()
+    }
+
+    private fun commitManualEqEdit(
+        cur: AudioEqState,
+        nextBands: List<Float>,
+        nextEffects: AudioEffectChainParams,
+    ) {
+        val targetPreset = if (cur.preset.isCustomSlot) cur.preset else AudioEqPreset.CUSTOM_1
+        val slotIdx = targetPreset.customSlotIndex.coerceIn(0, 1)
+        val slots = List(2) { idx ->
+            if (idx == slotIdx) {
+                AudioEqCustomSlot(bandGainsDb = nextBands, effects = nextEffects)
+            } else {
+                cur.customSlots.getOrElse(idx) { AudioEqCustomSlot() }
+            }
+        }
+        applyAndPersistEq(
+            cur.copy(
+                enabled = true,
+                preset = targetPreset,
+                bandGainsDb = nextBands,
+                effects = nextEffects,
+                customSlots = slots,
+            ),
+        )
     }
 
     fun setAudioEqEnabled(enabled: Boolean) {
-        val next = _state.value.audioEqState.copy(enabled = enabled)
-        _state.update { it.copy(audioEqState = next) }
-        persistAudioEqState(next)
-        audioFxController.apply(next)
+        applyAndPersistEq(_state.value.audioEqState.copy(enabled = enabled))
     }
 
     fun selectAudioEqPreset(preset: AudioEqPreset) {
         val cur = _state.value.audioEqState
-        val next = if (preset == AudioEqPreset.CUSTOM) {
-            cur.copy(enabled = true, preset = AudioEqPreset.CUSTOM)
+        val next = if (preset.isCustomSlot) {
+            val slot = cur.customSlots.getOrElse(preset.customSlotIndex.coerceIn(0, 1)) { AudioEqCustomSlot() }
+            cur.copy(
+                enabled = true,
+                preset = preset,
+                bandGainsDb = slot.bandGainsDb,
+                effects = slot.effects.sanitized(),
+            )
         } else {
             cur.copy(
                 enabled = true,
                 preset = preset,
                 bandGainsDb = preset.bandGainsDb,
-                bassBoostStrength = preset.bassBoostStrength,
-                loudnessGainMb = preset.loudnessGainMb,
+                effects = preset.effects.sanitized(),
             )
         }
-        _state.update { it.copy(audioEqState = next) }
-        persistAudioEqState(next)
-        audioFxController.apply(next)
+        applyAndPersistEq(next)
     }
 
-    fun setAudioEqBandGain(bandIndex: Int, gainDb: Int) {
+    fun setAudioEqBandGain(bandIndex: Int, gainDb: Float) {
         val cur = _state.value.audioEqState
-        if (bandIndex !in 0..4) return
-        val nextBands = cur.bandGainsDb.toMutableList()
-        while (nextBands.size < 5) nextBands.add(0)
-        nextBands[bandIndex] = gainDb.coerceIn(-12, 12)
-        val next = cur.copy(enabled = true, preset = AudioEqPreset.CUSTOM, bandGainsDb = nextBands)
-        _state.update { it.copy(audioEqState = next) }
-        persistAudioEqState(next)
-        audioFxController.apply(next)
+        if (bandIndex !in EQ_BAND_FREQUENCIES_HZ.indices) return
+        val nextBands = cur.normalizedBands().toMutableList()
+        nextBands[bandIndex] = ((gainDb.coerceIn(-12f, 12f) * 2f).roundToInt() / 2f)
+        commitManualEqEdit(cur, nextBands, cur.effects.sanitized())
     }
 
-    fun setAudioEqBassBoost(strength: Int) {
+    fun setAudioEffectParam(param: AudioEffectParamId, value: Float) {
         val cur = _state.value.audioEqState
-        val next = cur.copy(enabled = true, preset = AudioEqPreset.CUSTOM, bassBoostStrength = strength.coerceIn(0, 1000))
-        _state.update { it.copy(audioEqState = next) }
-        persistAudioEqState(next)
-        audioFxController.apply(next)
+        val nextEffects = cur.effects.sanitized().withParam(param, value)
+        commitManualEqEdit(cur, cur.normalizedBands(), nextEffects)
     }
 
-    fun setAudioEqLoudness(gainMb: Int) {
+    fun resetActiveAudioEqSlot() {
         val cur = _state.value.audioEqState
-        val next = cur.copy(enabled = true, preset = AudioEqPreset.CUSTOM, loudnessGainMb = gainMb.coerceIn(0, 1000))
-        _state.update { it.copy(audioEqState = next) }
-        persistAudioEqState(next)
-        audioFxController.apply(next)
+        val flatBands = AudioEqPreset.FLAT.bandGainsDb
+        val flatEffects = AudioEffectChainParams.NEUTRAL
+        if (cur.preset.isCustomSlot) {
+            val slotIdx = cur.preset.customSlotIndex.coerceIn(0, 1)
+            val nextSlots = List(2) { idx ->
+                if (idx == slotIdx) AudioEqCustomSlot(flatBands, flatEffects)
+                else cur.customSlots.getOrElse(idx) { AudioEqCustomSlot() }
+            }
+            applyAndPersistEq(
+                cur.copy(
+                    bandGainsDb = flatBands,
+                    effects = flatEffects,
+                    customSlots = nextSlots,
+                ),
+            )
+        } else {
+            applyAndPersistEq(
+                cur.copy(
+                    preset = AudioEqPreset.FLAT,
+                    bandGainsDb = flatBands,
+                    effects = flatEffects,
+                ),
+            )
+        }
     }
 
     fun setMonetDescriptionMode(mode: MonetDescriptionMode) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putString("viz_monet_desc_mode", mode.id)
-            ?.apply()
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_MONET_DESC_MODE, mode.id)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(monetDescriptionMode = mode)) }
     }
 
     fun setShowSongNoteOnMonet(enabled: Boolean) {
-        appContext?.getSharedPreferences("folia_spatial_prefs", Context.MODE_PRIVATE)?.edit()
-            ?.putBoolean("viz_show_note_on_monet", enabled)
-            ?.apply()
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_SHOW_SONG_NOTE_ON_MONET, enabled)
         _state.update { it.copy(visualConfig = it.visualConfig.copy(showSongNoteOnMonet = enabled)) }
+    }
+
+    fun setStageSceneMode(mode: FoliaStageSceneMode) {
+        VisualConfigPrefsStore.putString(appContext, VisualConfigPrefsStore.KEY_STAGE_SCENE_MODE, mode.id)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(stageSceneMode = mode)) }
+        showTransientBanner("场景：${mode.displayName}")
+    }
+
+    fun setSceneBeatReactive(enabled: Boolean) {
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_STAGE_SCENE_BEAT_REACTIVE, enabled)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(sceneBeatReactive = enabled)) }
+    }
+
+    fun setScenePulseIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        VisualConfigPrefsStore.putFloat(appContext, VisualConfigPrefsStore.KEY_STAGE_SCENE_PULSE_INTENSITY, clamped)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(scenePulseIntensity = clamped)) }
+    }
+
+    fun setSceneBorderGlow(enabled: Boolean) {
+        VisualConfigPrefsStore.putBoolean(appContext, VisualConfigPrefsStore.KEY_STAGE_SCENE_BORDER_GLOW, enabled)
+        _state.update { it.copy(visualConfig = it.visualConfig.copy(sceneBorderGlow = enabled)) }
     }
 
     fun saveSongNoteForCurrentTrack(note: String, tags: List<String>) {

@@ -4,12 +4,31 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.foliaspatial.p7f3a9c12.model.CustomSourcePluginSummary
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
+import com.example.foliaspatial.p7f3a9c12.model.OnlineAccountSession
+import com.example.foliaspatial.p7f3a9c12.model.PlayerUiState
+import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.SourceEntryUiState
 import com.example.foliaspatial.p7f3a9c12.model.SourceRunState
 import com.example.foliaspatial.p7f3a9c12.model.SourceTier
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+
+/**
+ * Single source of truth describing capabilities, tiering, and auth binding for each [MusicSourceType].
+ */
+data class MusicSourceDescriptor(
+    val source: MusicSourceType,
+    val defaultRunState: SourceRunState,
+    val tier: SourceTier,
+    val supportsMatchingMode: Boolean,
+    val supportsAudioRescue: Boolean,
+    val supportsArtistSearch: Boolean,
+    val supportsOnlineQualityReload: Boolean,
+    val loginPlatform: QrLoginPlatform? = null,
+    val pluginId: String? = null,
+    val subtitle: String,
+)
 
 /**
  * Safely reads a string field from [JSONObject], returning [fallback] when the key is absent,
@@ -90,14 +109,6 @@ class FoliaSourcePluginRegistry(
     private val store: RegistryKeyValueStore,
     private val pluginDir: File,
 ) {
-    private data class SourceDescriptor(
-        val defaultRunState: SourceRunState,
-        val tier: SourceTier,
-        val keepForMatching: Boolean,
-        val pluginId: String? = null,
-        val subtitle: String,
-    )
-
     @Synchronized
     fun isCommunityModsEnabled(): Boolean =
         store.getBoolean(KEY_COMMUNITY_MODS_ENABLED, false)
@@ -205,7 +216,7 @@ class FoliaSourcePluginRegistry(
                 } else {
                     true
                 },
-                keepForMatching = desc.keepForMatching,
+                keepForMatching = desc.supportsMatchingMode,
                 pluginId = desc.pluginId,
                 subtitle = desc.subtitle,
             )
@@ -343,8 +354,12 @@ class FoliaSourcePluginRegistry(
         val CANONICAL_ORDER: List<MusicSourceType> = listOf(
             MusicSourceType.QQ_MUSIC,
             MusicSourceType.KUGOU_MUSIC,
+            MusicSourceType.BODIAN_MUSIC,
+            MusicSourceType.YOUTUBE_MUSIC,
             MusicSourceType.NETEASE_CLOUD,
+            MusicSourceType.LX_MUSIC,
             MusicSourceType.LOCAL_DEVICE,
+            MusicSourceType.FN_MUSIC,
             MusicSourceType.NAVIDROME_SUBSONIC,
             MusicSourceType.PC_FOLIA_STAGE,
         )
@@ -352,7 +367,11 @@ class FoliaSourcePluginRegistry(
         val SETTINGS_ORDER: List<MusicSourceType> = listOf(
             MusicSourceType.QQ_MUSIC,
             MusicSourceType.KUGOU_MUSIC,
+            MusicSourceType.BODIAN_MUSIC,
+            MusicSourceType.YOUTUBE_MUSIC,
             MusicSourceType.LOCAL_DEVICE,
+            MusicSourceType.FN_MUSIC,
+            MusicSourceType.LX_MUSIC,
             MusicSourceType.NAVIDROME_SUBSONIC,
             MusicSourceType.PC_FOLIA_STAGE,
             MusicSourceType.NETEASE_CLOUD,
@@ -380,50 +399,157 @@ class FoliaSourcePluginRegistry(
             return "$safeStem.json"
         }
 
-        private fun descriptorFor(source: MusicSourceType): SourceDescriptor = when (source) {
-            MusicSourceType.QQ_MUSIC -> SourceDescriptor(
+        fun descriptorFor(source: MusicSourceType): MusicSourceDescriptor = when (source) {
+            MusicSourceType.QQ_MUSIC -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.ENABLED,
                 tier = SourceTier.BUILTIN_MOD,
-                keepForMatching = true,
+                supportsMatchingMode = true,
+                supportsAudioRescue = true,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = QrLoginPlatform.QQ,
                 subtitle = "内置主力音源 · musicu + QRC 逐字歌词",
             )
-            MusicSourceType.KUGOU_MUSIC -> SourceDescriptor(
+            MusicSourceType.KUGOU_MUSIC -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.ENABLED,
                 tier = SourceTier.BUILTIN_MOD,
-                keepForMatching = true,
+                supportsMatchingMode = true,
+                supportsAudioRescue = true,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = QrLoginPlatform.KUGOU,
                 subtitle = "内置主力音源 · 签名搜索 + KRC 逐字歌词",
             )
-            MusicSourceType.LOCAL_DEVICE -> SourceDescriptor(
+            MusicSourceType.BODIAN_MUSIC -> MusicSourceDescriptor(
+                source = source,
+                defaultRunState = SourceRunState.ENABLED,
+                tier = SourceTier.BUILTIN_MOD,
+                supportsMatchingMode = true,
+                supportsAudioRescue = false,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = QrLoginPlatform.BODIAN,
+                subtitle = "波点音乐 · 扫码登录 + FLAC + lrcx 逐字歌词",
+            )
+            MusicSourceType.YOUTUBE_MUSIC -> MusicSourceDescriptor(
+                source = source,
+                defaultRunState = SourceRunState.ENABLED,
+                tier = SourceTier.BUILTIN_MOD,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = QrLoginPlatform.YOUTUBE_MUSIC,
+                subtitle = "YouTube Music · 访客直听 + 账号歌单 + 逐行歌词",
+            )
+            MusicSourceType.FN_MUSIC -> MusicSourceDescriptor(
+                source = source,
+                defaultRunState = SourceRunState.DISABLED,
+                tier = SourceTier.BUILTIN_MOD,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = false,
+                loginPlatform = null,
+                subtitle = "飞牛音乐 fnOS · 局域网直连 / FN Connect 中继原轨流",
+            )
+            MusicSourceType.LX_MUSIC -> MusicSourceDescriptor(
+                source = source,
+                defaultRunState = SourceRunState.DISABLED,
+                tier = SourceTier.BUILTIN_MOD,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = null,
+                subtitle = "LX 洛雪音源 · 沙盒运行自定义 JS 音源脚本",
+            )
+            MusicSourceType.LOCAL_DEVICE -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.ENABLED,
                 tier = SourceTier.CORE_HOST,
-                keepForMatching = false,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = false,
+                supportsOnlineQualityReload = false,
+                loginPlatform = null,
                 subtitle = "头显本地无损音频与内嵌封面 / 同名歌词",
             )
-            MusicSourceType.DEMO_SHOWCASE -> SourceDescriptor(
+            MusicSourceType.DEMO_SHOWCASE -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.DISABLED,
                 tier = SourceTier.CORE_HOST,
-                keepForMatching = false,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = false,
+                supportsOnlineQualityReload = false,
+                loginPlatform = null,
                 subtitle = "内置免网络逐字歌词与空间声场演示曲",
             )
-            MusicSourceType.NAVIDROME_SUBSONIC -> SourceDescriptor(
+            MusicSourceType.NAVIDROME_SUBSONIC -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.DISABLED,
                 tier = SourceTier.CORE_HOST,
-                keepForMatching = false,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = false,
+                supportsOnlineQualityReload = false,
+                loginPlatform = null,
                 subtitle = "OpenSubsonic / Navidrome 私有曲库直连",
             )
-            MusicSourceType.PC_FOLIA_STAGE -> SourceDescriptor(
+            MusicSourceType.PC_FOLIA_STAGE -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.DISABLED,
                 tier = SourceTier.CORE_HOST,
-                keepForMatching = false,
+                supportsMatchingMode = false,
+                supportsAudioRescue = false,
+                supportsArtistSearch = false,
+                supportsOnlineQualityReload = false,
+                loginPlatform = null,
                 subtitle = "电脑端 Folia Stage 实时队列与逐字桥接",
             )
-            MusicSourceType.NETEASE_CLOUD -> SourceDescriptor(
+            MusicSourceType.NETEASE_CLOUD -> MusicSourceDescriptor(
+                source = source,
                 defaultRunState = SourceRunState.DISABLED,
                 tier = SourceTier.EXTERNAL_PLUGIN,
-                keepForMatching = false,
+                supportsMatchingMode = false,
+                supportsAudioRescue = true,
+                supportsArtistSearch = true,
+                supportsOnlineQualityReload = true,
+                loginPlatform = QrLoginPlatform.NETEASE,
                 pluginId = NETEASE_PLUGIN_ID,
                 subtitle = "社区音源模组 (folium-netease) · EAPI + YRC 逐字",
             )
+        }
+
+        fun accountFor(platform: QrLoginPlatform, state: PlayerUiState): OnlineAccountSession =
+            when (platform) {
+                QrLoginPlatform.QQ -> state.qqAccount
+                QrLoginPlatform.KUGOU -> state.kugouAccount
+                QrLoginPlatform.BODIAN -> state.bodianAccount
+                QrLoginPlatform.YOUTUBE_MUSIC -> state.youtubeMusicAccount
+                QrLoginPlatform.NETEASE -> state.neteaseAccount
+            }
+
+        fun accountFor(source: MusicSourceType, state: PlayerUiState): OnlineAccountSession? =
+            descriptorFor(source).loginPlatform?.let { accountFor(it, state) }
+
+        fun isSourceReady(source: MusicSourceType, state: PlayerUiState): Boolean = when (source) {
+            MusicSourceType.QQ_MUSIC -> state.qqAccount.loggedIn
+            MusicSourceType.KUGOU_MUSIC -> state.kugouAccount.loggedIn
+            MusicSourceType.BODIAN_MUSIC -> state.bodianAccount.loggedIn
+            MusicSourceType.YOUTUBE_MUSIC -> state.youtubeMusicAccount.loggedIn || state.ytmGuestEnabled
+            MusicSourceType.NETEASE_CLOUD -> state.neteaseAccount.loggedIn
+            MusicSourceType.FN_MUSIC -> state.fnMusicConfig.connected
+            MusicSourceType.LX_MUSIC -> state.lxMusicConfig.connected
+            MusicSourceType.NAVIDROME_SUBSONIC ->
+                state.subsonicConfig.connected ||
+                    (state.subsonicConfig.serverUrl.isNotBlank() && state.subsonicConfig.username.isNotBlank())
+            MusicSourceType.PC_FOLIA_STAGE -> state.stageState.connected || state.stageState.wsConnected
+            MusicSourceType.LOCAL_DEVICE,
+            MusicSourceType.DEMO_SHOWCASE -> true
         }
     }
 }

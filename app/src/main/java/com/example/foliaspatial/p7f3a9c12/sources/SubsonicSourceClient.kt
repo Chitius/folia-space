@@ -6,24 +6,21 @@ import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
  * Standard Navidrome / Subsonic REST API v1.16.1 client with token+salt MD5 auth.
  */
 class SubsonicSourceClient {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
+    private val client = FoliaHttpClients.newClient(
+        connectTimeoutSec = 5L,
+        readTimeoutSec = 12L,
+    )
 
     private fun base(cfg: SubsonicConfig): String =
         cfg.serverUrl.trim().trimEnd('/').let {
@@ -32,14 +29,10 @@ class SubsonicSourceClient {
 
     private fun authParams(cfg: SubsonicConfig): String {
         val salt = UUID.randomUUID().toString().replace("-", "").take(10)
-        val token = md5(cfg.password + salt)
+        val token = FoliaHashUtils.md5Hex(cfg.password + salt)
         val user = URLEncoder.encode(cfg.username.trim(), "UTF-8")
         return "u=$user&t=$token&s=$salt&v=1.16.1&c=FoliaSpace&f=json"
     }
-
-    private fun md5(input: String): String =
-        MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
 
     suspend fun pingAndLoadRandom(cfg: SubsonicConfig): Result<List<TrackItem>> = withContext(Dispatchers.IO) {
         runCatching {

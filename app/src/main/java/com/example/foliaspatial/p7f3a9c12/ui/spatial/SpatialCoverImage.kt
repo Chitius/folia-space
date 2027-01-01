@@ -33,10 +33,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.foliaspatial.p7f3a9c12.audio.DemoCoverArtGenerator
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHashUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import java.io.File
-import java.security.MessageDigest
+import java.net.URI
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -73,13 +80,54 @@ internal object SpatialCoverCache {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(4))
 
+    private val dynamicHeaderProviders = CopyOnWriteArrayList<(String) -> Map<String, String>>()
+
+    fun registerDynamicHeaderProvider(provider: (String) -> Map<String, String>) {
+        dynamicHeaderProviders.add(provider)
+    }
+
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+        FoliaHttpClients.newClient(
+            connectTimeoutSec = 8L,
+            readTimeoutSec = 8L,
+            callTimeoutSec = 8L,
+            followRedirects = true,
+        )
+    }
+
+    private val privateLanTlsClient: OkHttpClient by lazy {
+        val trustAll = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        val ssl = SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+        }
+        FoliaHttpClients.newClient(
+            connectTimeoutSec = 8L,
+            readTimeoutSec = 8L,
+            callTimeoutSec = 8L,
+            followRedirects = true,
+        ) {
+            sslSocketFactory(ssl.socketFactory, trustAll)
+            hostnameVerifier { _, _ -> true }
+        }
+    }
+
+    private fun isPrivateLanHost(url: String): Boolean {
+        val host = runCatching { URI(url).host?.lowercase()?.trim('[', ']') }.getOrNull() ?: return false
+        if (host == "localhost" || host.endsWith(".local")) return true
+        val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size == 4 && parts.all { it in 0..255 }) {
+            val (a, b) = parts
+            if (a == 127 || a == 10) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 169 && b == 254) return true
+            if (a == 100 && b in 64..127) return true
+        }
+        return false
     }
 
     fun getMemory(url: String): ImageBitmap? = memoryCache.get(url)
@@ -119,16 +167,21 @@ internal object SpatialCoverCache {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty() || trimmed == "null") return null
         val withScheme = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+        val kwcdnFixed = withScheme.replace(
+            Regex("^https?://(?:img\\d+\\.)?kwcdn\\.kuwo\\.cn", RegexOption.IGNORE_CASE),
+            "https://img1.kuwo.cn",
+        )
         val httpsUpgraded = if (
-            withScheme.startsWith("http://", ignoreCase = true) &&
-            (withScheme.contains("music.126.net", ignoreCase = true) ||
-                withScheme.contains("y.gtimg.cn", ignoreCase = true) ||
-                withScheme.contains("qpic.y.qq.com", ignoreCase = true) ||
-                withScheme.contains("qqmusic.qq.com", ignoreCase = true))
+            kwcdnFixed.startsWith("http://", ignoreCase = true) &&
+            (kwcdnFixed.contains("music.126.net", ignoreCase = true) ||
+                kwcdnFixed.contains("y.gtimg.cn", ignoreCase = true) ||
+                kwcdnFixed.contains("qpic.y.qq.com", ignoreCase = true) ||
+                kwcdnFixed.contains("qqmusic.qq.com", ignoreCase = true) ||
+                kwcdnFixed.contains(".kuwo.cn/", ignoreCase = true))
         ) {
-            "https://${withScheme.substring(7)}"
+            "https://${kwcdnFixed.substring(7)}"
         } else {
-            withScheme
+            kwcdnFixed
         }
         // Right-size NetEase CDN cover images so decode + download cost drops ~6x.
         return if (
@@ -303,7 +356,7 @@ internal object SpatialCoverCache {
 
     private fun loadRemoteBytes(context: Context, url: String): ByteArray? {
         val cacheDir = File(context.cacheDir, CACHE_DIR_NAME)
-        val cacheKey = sha1Prefix(url)
+        val cacheKey = FoliaHashUtils.sha1Hex(url).take(24)
         val cacheFile = File(cacheDir, "$cacheKey.img")
 
         if (cacheFile.isFile && cacheFile.length() > 128L) {
@@ -318,17 +371,33 @@ internal object SpatialCoverCache {
                 "https://y.qq.com/"
             url.contains("163.com", ignoreCase = true) || url.contains("126.net", ignoreCase = true) ->
                 "https://music.163.com/"
+            url.contains("kuwo.cn", ignoreCase = true) ->
+                "https://www.kuwo.cn/"
+            url.contains("googleusercontent.com", ignoreCase = true) || url.contains("ytimg.com", ignoreCase = true) ->
+                "https://music.youtube.com/"
             else -> null
+        }
+        val extraHeaders = LinkedHashMap<String, String>()
+        for (provider in dynamicHeaderProviders) {
+            runCatching { provider(url) }.getOrNull()?.let { extraHeaders.putAll(it) }
         }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
             .apply {
                 if (referer != null) header("Referer", referer)
+                for ((k, v) in extraHeaders) {
+                    if (k.isNotBlank() && v.isNotBlank()) header(k, v)
+                }
             }
             .build()
 
-        val bytes = httpClient.newCall(request).execute().use { response ->
+        val clientToUse = if (url.startsWith("https://", ignoreCase = true) && isPrivateLanHost(url)) {
+            privateLanTlsClient
+        } else {
+            httpClient
+        }
+        val bytes = clientToUse.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             response.body?.bytes()
         } ?: return null
@@ -378,19 +447,6 @@ internal object SpatialCoverCache {
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, swOpts)
     }
-
-    private fun sha1Prefix(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
-        val hex = StringBuilder(24)
-        for (i in 0 until minOf(12, digest.size)) {
-            val v = digest[i].toInt() and 0xFF
-            hex.append(HEX_CHARS[v ushr 4])
-            hex.append(HEX_CHARS[v and 0x0F])
-        }
-        return hex.toString()
-    }
-
-    private const val HEX_CHARS = "0123456789abcdef"
 }
 
 /**

@@ -283,4 +283,71 @@ class BravaisBlockReflowsTest {
         assertEquals(0f, brAt760.offsetYPx, 1e-4f)
         assertEquals(1f, brAt760.alpha, 1e-4f)
     }
+
+    @Test
+    fun expandedMagneticPeelPoseLiftsFromTopLeftSettlesFlushAndReversesSmoothlyOnCollapse() {
+        // Expand start: flat at wall plane (z = 0, 0 deg tilt)
+        val exp0 = computeExpandedMagneticPeelPose(0f, isCollapsing = false)
+        assertEquals(0f, exp0.zLiftDp, 1e-4f)
+        assertEquals(0f, exp0.rotationXDeg, 1e-4f)
+        assertEquals(0f, exp0.rotationYDeg, 1e-4f)
+        assertEquals(0f, exp0.peelFactor, 1e-4f)
+        assertEquals(0f, exp0.shadowFactor, 1e-4f)
+
+        // Expand peak (~145ms): hinged near bottom-right (zero inward shrinking!) while top-left leads forward
+        val expPeak = computeExpandedMagneticPeelPose(145f, isCollapsing = false)
+        assertTrue("Expected bottom-right hinge pivot >= 0.85 so bottom-right never shrinks inward", expPeak.pivotX >= 0.85f && expPeak.pivotY >= 0.85f)
+        assertTrue("Expected brisk Z lift > 14dp at 145ms, got ${expPeak.zLiftDp}", expPeak.zLiftDp > 14f)
+        assertTrue("Expected negative rotationX (top closer) at peel peak, got ${expPeak.rotationXDeg}", expPeak.rotationXDeg < -3.0f)
+        assertTrue("Expected positive rotationY (left closer) at peel peak, got ${expPeak.rotationYDeg}", expPeak.rotationYDeg > 3.0f)
+
+        // Expand settled (450ms+): snapped flush at full Z lift with zero tilt
+        val expSettled = computeExpandedMagneticPeelPose(BRAVAIS_MAGNETIC_PEEL_DURATION_MS, isCollapsing = false)
+        assertEquals(BRAVAIS_MAGNETIC_LIFT_Z_DP, expSettled.zLiftDp, 0.05f)
+        assertEquals(0f, expSettled.rotationXDeg, 1e-4f)
+        assertEquals(0f, expSettled.rotationYDeg, 1e-4f)
+        assertEquals(1f, expSettled.shadowFactor, 0.01f)
+
+        // Collapse start (0ms): begins at full lifted Z with zero jump
+        val col0 = computeExpandedMagneticPeelPose(0f, isCollapsing = true)
+        assertEquals(BRAVAIS_MAGNETIC_LIFT_Z_DP, col0.zLiftDp, 1e-4f)
+        assertEquals(0f, col0.rotationXDeg, 1e-4f)
+        assertEquals(0f, col0.rotationYDeg, 1e-4f)
+
+        // Collapse mid-flight (~180ms): reverse peel with same bottom-right hinge, reverse sheen
+        val colMid = computeExpandedMagneticPeelPose(180f, isCollapsing = true)
+        assertTrue("Expected Z lift dropping below 12dp by 180ms, got ${colMid.zLiftDp}", colMid.zLiftDp in 0.5f..12f)
+        assertTrue("Expected negative rotationX during reverse collapse peel, got ${colMid.rotationXDeg}", colMid.rotationXDeg < -2.2f)
+        assertTrue("Expected positive rotationY during reverse collapse peel, got ${colMid.rotationYDeg}", colMid.rotationYDeg > 2.2f)
+
+        // Collapse settled (649ms): lands cleanly flush back at z = 0dp, 0 deg tilt
+        val colEnd = computeExpandedMagneticPeelPose(BRAVAIS_REFLOW_MS, isCollapsing = true)
+        assertEquals(0f, colEnd.zLiftDp, 1e-4f)
+        assertEquals(0f, colEnd.rotationXDeg, 1e-4f)
+        assertEquals(0f, colEnd.rotationYDeg, 1e-4f)
+        assertEquals(0f, colEnd.shadowFactor, 1e-4f)
+
+        // Mid-flight interruption continuity: collapsing at 50% lift starts cleanly from 50% Z with zero jump!
+        val controller = BravaisBlockReflowController()
+        controller.expand(blockCol = 0, blockRow = 0, slotIndex = 1, itemIndex = 3, nowMs = 1000L)
+        assertNotNull(controller.activeMagneticCardState.value)
+        controller.stepFrame(1080L)
+        val liftBeforeInterrupt = controller.samplePrimaryMagneticLiftDp(1080L)
+        assertTrue("Expected partial Z lift at 80ms", liftBeforeInterrupt in 2f..21f)
+
+        controller.collapse(nowMs = 1080L)
+        assertEquals(
+            "Mid-flight collapse must keep exact live Z lift with zero jump",
+            liftBeforeInterrupt,
+            controller.samplePrimaryMagneticLiftDp(1080L),
+            0.05f,
+        )
+        assertNotNull("Magnetic 3D overlay must stay mounted during reverse collapse flight", controller.activeMagneticCardState.value)
+        assertEquals(null, controller.expandedBlockState.value)
+
+        // Settling collapse clears activeMagneticCardState to 0 idle SpaceRenderNodes!
+        controller.stepFrame(1080L + 660L)
+        assertEquals(null, controller.activeMagneticCardState.value)
+        assertEquals(0f, controller.samplePrimaryMagneticLiftDp(1080L + 660L), 1e-4f)
+    }
 }

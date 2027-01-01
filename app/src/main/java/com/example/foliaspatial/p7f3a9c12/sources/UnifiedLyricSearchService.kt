@@ -1,11 +1,15 @@
 package com.example.foliaspatial.p7f3a9c12.sources
 
 import android.content.Context
+import com.example.foliaspatial.p7f3a9c12.lyrics.LyricParser
 import com.example.foliaspatial.p7f3a9c12.lyrics.LyricSanitizer
 import com.example.foliaspatial.p7f3a9c12.model.LyricCandidate
 import com.example.foliaspatial.p7f3a9c12.model.LyricLine
+import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.sources.bodian.BodianStandaloneClient
 import com.example.foliaspatial.p7f3a9c12.sources.kugou.KuGouStandaloneClient
+import com.example.foliaspatial.p7f3a9c12.sources.netease.NetEaseStandaloneClient
 import com.example.foliaspatial.p7f3a9c12.sources.qq.QqMusicStandaloneClient
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -17,11 +21,24 @@ import kotlinx.coroutines.withContext
 /**
  * Multi-provider parallel lyric candidate search aggregating:
  * - AMLL TTML DB (`AMLLDB` — word-by-word TTML with translation/romanization/backing vocals)
+ * - NetEase Cloud Music (`网易云音乐` — YRC word-by-word + tlyric/romalrc serialized losslessly as TTML, strictly opt-in via [allowNetEase])
  * - QQ Music (`QQ 音乐` — QRC 3DES word-by-word + translation/roma serialized losslessly as TTML)
  * - KuGou Music (`酷狗音乐` — KRC word-by-word + language block serialized losslessly as TTML)
  * - LRCLIB (`LRCLIB` — line-synced LRC)
  */
 object UnifiedLyricSearchService {
+
+    private val netEaseClient = NetEaseStandaloneClient()
+
+    /**
+     * Resolves a NetEase numeric song ID reliably from `numericSongId`, `sourceRef`, or `ne_<id>` track IDs.
+     */
+    internal fun resolveNetEaseNumericSongId(track: TrackItem): Long {
+        if (track.numericSongId > 0L) return track.numericSongId
+        track.sourceRef.trim().toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+        track.id.trim().removePrefix("ne_").toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+        return 0L
+    }
 
     suspend fun searchCandidates(
         ctx: Context?,
@@ -29,8 +46,11 @@ object UnifiedLyricSearchService {
         durationMsHint: Long = 0L,
         allowQq: Boolean = true,
         allowKuGou: Boolean = true,
+        allowBodian: Boolean = false,
+        allowNetEase: Boolean = false,
         allowAmll: Boolean = true,
         allowLrcLib: Boolean = true,
+        preferredTrack: TrackItem? = null,
     ): List<LyricCandidate> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return@withContext emptyList()
@@ -50,6 +70,15 @@ object UnifiedLyricSearchService {
                         },
                     )
                 }
+                if (allowNetEase && ctx != null) {
+                    add(
+                        async {
+                            runCatching {
+                                searchNetEaseCandidates(ctx, cleanQuery, durationMsHint, preferredTrack)
+                            }.getOrDefault(emptyList())
+                        },
+                    )
+                }
                 if (allowQq && ctx != null) {
                     add(
                         async {
@@ -64,6 +93,15 @@ object UnifiedLyricSearchService {
                         async {
                             runCatching {
                                 searchKuGouCandidates(ctx, cleanQuery, durationMsHint)
+                            }.getOrDefault(emptyList())
+                        },
+                    )
+                }
+                if (allowBodian && ctx != null) {
+                    add(
+                        async {
+                            runCatching {
+                                searchBodianCandidates(ctx, cleanQuery, durationMsHint)
                             }.getOrDefault(emptyList())
                         },
                     )
@@ -89,6 +127,70 @@ object UnifiedLyricSearchService {
             query = cleanQuery,
             durationMsHint = durationMsHint,
         )
+    }
+
+    private suspend fun searchNetEaseCandidates(
+        ctx: Context,
+        query: String,
+        durationMsHint: Long,
+        preferredTrack: TrackItem?,
+    ): List<LyricCandidate> {
+        val candidateSongs = LinkedHashMap<Long, TrackItem>()
+        if (preferredTrack != null && preferredTrack.sourceType == MusicSourceType.NETEASE_CLOUD) {
+            val directId = resolveNetEaseNumericSongId(preferredTrack)
+            if (directId > 0L) {
+                val normQuery = normalizeToken(query)
+                val normTitle = normalizeToken(preferredTrack.title)
+                if (normQuery.isEmpty() || normTitle.isEmpty() || normQuery.contains(normTitle) || normTitle.contains(normQuery)) {
+                    candidateSongs[directId] = preferredTrack.copy(numericSongId = directId)
+                }
+            }
+        }
+
+        val searched = netEaseClient.searchSongs(ctx, query, limit = 5).getOrDefault(emptyList())
+        if (searched.isNotEmpty()) {
+            val topMatches = pickBestSongMatches(searched, query, durationMsHint, maxCount = 2)
+            for (song in topMatches) {
+                val sid = resolveNetEaseNumericSongId(song)
+                if (sid > 0L && !candidateSongs.containsKey(sid)) {
+                    candidateSongs[sid] = song.copy(numericSongId = sid)
+                }
+            }
+        }
+        if (candidateSongs.isEmpty()) return emptyList()
+
+        val out = ArrayList<LyricCandidate>(candidateSongs.size)
+        for ((songId, song) in candidateSongs.entries.take(3)) {
+            val effectiveDur = if (song.durationMs > 0L) {
+                song.durationMs
+            } else {
+                durationMsHint.coerceAtLeast(180_000L)
+            }
+            val (lines, isWord) = netEaseClient.fetchLyrics(
+                ctx = ctx,
+                songId = songId,
+                durationMs = effectiveDur,
+            ).getOrNull() ?: continue
+
+            if (lines.isEmpty()) continue
+            val serialized = LyricSanitizer.serializeLinesToTtml(lines)
+            if (serialized.isBlank()) continue
+
+            val wordByWord = isWord && lines.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+            out.add(
+                buildTrackLyricCandidate(
+                    id = "netease:$songId",
+                    providerLabel = "网易云音乐",
+                    // Note: Avoid bare "YRC" so LyricParser.parse(raw, formatLabel) auto-detects the lossless TTML envelope.
+                    formatLabel = if (wordByWord) "YRC·逐字" else "LRC",
+                    song = song,
+                    lines = lines,
+                    isWordByWord = wordByWord,
+                    rawLyrics = serialized,
+                ),
+            )
+        }
+        return out
     }
 
     private suspend fun searchQqCandidates(
@@ -161,6 +263,45 @@ object UnifiedLyricSearchService {
                     providerLabel = "酷狗音乐",
                     // Note: Avoid bare "KRC" so LyricParser.parse(raw, formatLabel) auto-detects the lossless TTML envelope.
                     formatLabel = if (wordByWord) "KRC·逐字" else "LRC",
+                    song = song,
+                    lines = lines,
+                    isWordByWord = wordByWord,
+                    rawLyrics = serialized,
+                ),
+            )
+        }
+        return out
+    }
+
+    private suspend fun searchBodianCandidates(
+        ctx: Context,
+        query: String,
+        durationMsHint: Long,
+    ): List<LyricCandidate> {
+        val songs = BodianStandaloneClient.searchTracks(ctx, query, limit = 5).getOrDefault(emptyList())
+        if (songs.isEmpty()) return emptyList()
+
+        val topSongs = pickBestSongMatches(songs, query, durationMsHint, maxCount = 2)
+        val out = ArrayList<LyricCandidate>(topSongs.size)
+        for (song in topSongs) {
+            val songId = song.sourceRef.ifBlank { song.id }
+            val raw = BodianStandaloneClient.fetchLyrics(ctx, songId) ?: continue
+            val effectiveDur = if (song.durationMs > 0L) {
+                song.durationMs
+            } else {
+                durationMsHint.coerceAtLeast(180_000L)
+            }
+            val lines = LyricParser.parse(raw, durationMs = effectiveDur)
+            if (lines.isEmpty()) continue
+            val serialized = LyricSanitizer.serializeLinesToTtml(lines)
+            if (serialized.isBlank()) continue
+
+            val wordByWord = lines.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+            out.add(
+                buildTrackLyricCandidate(
+                    id = "bodian:$songId",
+                    providerLabel = "波点音乐",
+                    formatLabel = if (wordByWord) "LRCX·逐字" else "LRC",
                     song = song,
                     lines = lines,
                     isWordByWord = wordByWord,
@@ -317,7 +458,9 @@ object UnifiedLyricSearchService {
 
         score += when (cand.providerLabel) {
             "AMLLDB" -> 30
+            "网易云音乐" -> 26
             "QQ 音乐" -> 24
+            "波点音乐" -> 22
             "酷狗音乐" -> 20
             "LRCLIB" -> 10
             else -> 5

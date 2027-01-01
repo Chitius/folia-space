@@ -1,324 +1,236 @@
 <div align="center">
 
-<img src="design/assets/app-icon/icon_preview.png" width="128" alt="Folia Space Icon" />
+<img src="docs/images/app_icon.png" alt="Folia Space App Icon" width="128" height="128" />
 
 # Folia Space
 
-**把桌面端 Folia 的蒙德里安唱片墙与艺术逐字歌词，带进 PICO OS 6 的无界三维空间**
+**悬浮于现实空间的无界唱片墙、立体逐字歌词舞台与开放视觉模组生态**
 
-<p>
-  <img src="https://img.shields.io/badge/Version-v1.2.0-6366F1?style=flat-square" alt="v1.2.0" />
-  <img src="https://img.shields.io/badge/Platform-PICO%20OS%206%20(Space%20Pro)-4F46E5?style=flat-square" alt="PICO OS 6" />
-  <img src="https://img.shields.io/badge/UI-PICO%20SpatialUI-0EA5E9?style=flat-square" alt="SpatialUI" />
-  <img src="https://img.shields.io/badge/Visualizers-18%20Lyric%20Engines%20(13%20Stereo)-F59E0B?style=flat-square" alt="18 Engines (13 Stereo)" />
-  <img src="https://img.shields.io/badge/License-GNU%20AGPL--3.0-10B981?style=flat-square" alt="AGPL-3.0" />
-</p>
+为 **PICO Space Pro（PICO OS 6）** 原生打造的混合现实空间音乐伴侣
 
-<p>
-  <sub>
-    衍生自桌面端开源音乐播放器 <a href="https://github.com/chthollyphile/folia-major"><strong>Folia (folia-major v0.8.4)</strong></a> · 针对 XR 双目视差与混合现实空间重塑
-  </sub>
-</p>
+[![Version](https://img.shields.io/badge/version-V0.2.0-2563EB?style=flat-square)](#版本历程)
+[![Platform](https://img.shields.io/badge/platform-PICO%20OS%206%20%7C%20Spatial%20SDK%206.3.4-0EA5E9?style=flat-square)](#系统要求与快速开始)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.1.20%20%7C%20Compose%20SpatialUI-7F52FF?style=flat-square)](#空间架构与工程质量)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-10B981?style=flat-square)](#开源协议与致谢)
+
+<br />
+
+<img src="docs/images/01-stage-monet-hero.jpg" alt="Folia Space V0.2.0 主舞台莫奈立体歌词" width="960" />
 
 </div>
 
-<p align="center">
-  <img src="docs/screenshots/01-hero-bravais-wall.jpg" width="100%" alt="Folia Space 无界空间唱片墙" />
-</p>
+---
 
-> **社区项目说明**：**Folia Space** 是面向 **PICO Space Pro（PICO OS 6）** 独立开发的空间计算移植与衍生作品，并非上游桌面版 [`chthollyphile/folia-major`](https://github.com/chthollyphile/folia-major) 官方出品。头显端相关的体验建议或问题反馈请直接提交至本仓库 Issue，请勿打扰原版作者。
+## 为什么是 Folia Space？
+
+**Folia Space** 源自优秀的桌面端开源音乐与歌词视觉项目 [**Folia (`folia-major`)**](https://github.com/chthollyphile/folia-major)，并非简单的平板移植，而是面向 **PICO OS 6 共享空间（Shared Space）** 重新设计的空间原生音乐应用：
+
+- **真正尊重物理空间**：默认无黑框透明悬浮，所有原生控制条、二级效果面板与设置窗全部基于 **PICO SpatialUI** 液态玻璃（Liquid Glass）构建，与现实透视环境自然融为一体。
+- **既忠于上游美学，又发挥 XR 纵深**：内嵌原生 18 套艺术逐字歌词引擎与 5 套封面流体背景，同时独创四平面空间立体分层、矩形/心形/圆形场景画布、透明悬浮歌词窗口以及 90 Hz GPU 唱片墙。
+- **兼容并扩展社区生态**：内置 **Folium 社区视觉模组市场**，一份社区模组包即可同时运行在桌面端与头显端，并为社区作者提供面向 PICO 空间的专属能力声明规范。
 
 ---
 
-## 这是什么？
+## 核心特性一览
 
-如果你在电脑上用过 **[Folia](https://github.com/chthollyphile/folia-major)**，一定会对它紧密拼贴的**无限专辑海报墙**和每一首都像艺术装置般的**逐字歌词舞台**印象深刻。
+### 1. 无界 / 有限布拉维唱片墙（Bravais Poster Wall）
 
-当我们戴上 XR 头显时，音乐不该再被关进一块扁平死板的矩形屏幕里。**Folia Space** 保留了原版 Folia 全部 18 套歌词动效与克制优雅的编辑式排版美学，同时用真正属于三维空间的方式重新诠释了它们：
+告别传统列表滚动——专辑封面以经典 4 组 `12×8` 蒙德里安网格无缝铺满空间，支持 90 Hz 惯性滑行、有限墙边界切换与亮/暗双套液态玻璃主题：
 
-- **唱片墙不再有生硬的边框** —— 海报向四周空气自然渐隐消融，画面中央的封面朝你的视线微微浮凸；
-- **歌词舞台拥有了真实的立体景深** —— 专辑流体光场沉在底层，机械齿轮、花火、星轨与磨砂画框跃出舞台边界悬于半空，逐字扫光的歌词则清澈地浮在最前方；
-- **音乐可以轻盈地陪在你手边** —— 切到完全透明无边框的「悬浮歌词」小窗，串流电脑办公或浏览网页时，字句就像直接生长在房间的空气里。
-
----
-
-## 一、 漂浮在空气里的无界唱片墙
-
-打开应用，没有厚重的窗口底板——一片悬浮在混合现实空间里的蒙德里安式无限唱片墙会伴随**从中心向四周扩散的波纹浮现动效**徐徐展开。底层由全新 **100× `BravaisIceSkate` 零重组画布引擎**驱动，手指轻捏即可向任意方向以 90 Hz 丝滑漫游。
-
-顶栏配备三枚全新空间图示开关：**9 宫格「海报聚焦叠色」**、**13 宫格点阵「边缘渐隐」**与**单层「景深」**（冷启动默认关闭，切换浅色/深色主题后立即响应注视悬停，聚焦时同步褪去亮雾或暗幕；支持在设置中自由调节 `70%–140%` 瓷砖全局缩放及实验性半透明底板不透明度）。底栏纯图标按钮自带**注视停留文字气泡**，喇叭按钮悬停弹出音量条、点击即刻静音。
+- **眼手凝视重排**：目光或手柄悬停片刻，当前唱片以物理吸附动效平滑展开为 `6×6` 聚焦大图并自动重排邻近卡片，直出播放与收藏快捷操作。
+- **`-4°` 歌单编排竖脊**：点击歌单触发全墙同步翻面过渡，展开带有纹理质感与竖排自动换行的编排竖脊，支持页内筛选、播放全部与一键加入播放队列。
+- **海报聚焦叠色 & `Inter + tnum` 排版**：内置轻量 `Inter` 字体与 OpenType 等宽数字（`tnum`），配合三端统一的液态玻璃底部播放胶囊与中性色实时歌词行，时钟与歌词切换零抖动。
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/02-collection-editorial-spine.jpg" width="100%" alt="-4° 倾斜歌单与宣纸/黑曜石书脊" />
-      <br/>
-      <sub><strong>-4° 倾斜歌单与动态流体书脊</strong><br/>点开歌单或歌手专页，整面唱片墙优雅微倾 -4° 并从中裂开切片当前背景效果的竖排标题带（浅色为宣纸雾面配 `#111215` 黑墨字迹，深色为烟熏黑曜），点击即可折叠为窄带；移出视野外自动收作侧边回中气泡。</sub>
+    <td width="50%">
+      <img src="docs/images/02-poster-wall-dark.jpg" alt="暗色液态玻璃无界唱片墙" />
+      <p align="center"><sub>暗色无界唱片墙 · 统一液态玻璃底部播放胶囊</sub></p>
     </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/03-obsidian-dark-wall-queue.jpg" width="100%" alt="深色主题视窗外发光与播放队列" />
-      <br/>
-      <sub><strong>浅色 / 深色双态系统与视窗外发光</strong><br/>右上角一键日月切换瓷白液态玻璃与沉稳烟熏黑曜面板（左上角 F 标志与默认 5 套流体背景同步联动，<code>绘光</code> 与 <code>花火</code> 仍恪守暗场契约），关闭渐隐与景深时呈现克制的视窗外发光；播放队列立体浮于封面之上。</sub>
+    <td width="50%">
+      <img src="docs/images/03-collection-editorial-spine.jpg" alt="-4度歌单编排竖脊" />
+      <p align="center"><sub>-4° 歌单编排竖脊 · 竖排换行标题与翻转入场</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img src="docs/images/04-poster-wall-light.jpg" alt="亮色珠光液态玻璃唱片墙" />
+      <p align="center"><sub>亮色珠光主题 · 海报聚焦叠色与中性色实时歌词</sub></p>
     </td>
   </tr>
 </table>
 
 ---
 
-## 二、 跃出画框的三维立体歌词舞台
+### 2. 四平面立体歌词舞台与三大场景画布
 
-在二维屏幕上，背景、装饰物与歌词只能挤在同一张平面画布里，靠近边缘的巨大齿轮或烟花往往会被窗口边框生硬截断。
+内置 **18 种艺术歌词视觉引擎**（莫奈、绘光、时计、回环、云阶、浮名、商籁、群唱、调律、花火、町景、雾筏、隐喻、经典等）与 **5 种封面驱动动态流体背景**（隐现、莫奈、穹空、漫游、常景），配合 **2048 点实时音频 FFT** 驱动精准逐字节拍同步：
 
-开启底栏右侧的 **「立体效果」** 后，Folia Space 会将画面拆解为三层物理景深：**底层**是由专辑封面色彩与实时音频频谱驱动的 OKLab 双态动态流体底幕，**中景**是完整无裁切、可自然探出舞台圆角边界的立体艺术装置，**前景**则是锐利发光的逐字歌词（舒适空间 `12..38 dp` 默认景深范围，可在抽屉内自由调节）；目前已有 **13 款词效**支持立体分层（新增**「倾诉 Tilt」**与**「心象 Cadenza」**），切换样式时全程采用平滑顺序交叉过渡，在 **PICO Space Pro** 真机上更原生锁定高分 `devicePixelRatio`、`2.0×` 超采样与矢量硬件抗锯齿（MSAA）。
+- **四平面 XR 立体分层**：底层原生流体背景 → 中景画框 / 星轨 / 钟表 / 柔焦景深 → 前景透明逐字歌词核心 → 悬浮液态玻璃控制层，可自由调节立体景深。
+- **三大场景画布**：在**矩形**、**心形**与**圆形**画布间一键切换，支持开启**节拍搏动联动**、**轮廓边缘流光**与**背景可读性叠色**，让歌词与封面在空间中呈现独特的舞台形态。
 
-<p align="center">
-  <img src="docs/screenshots/04-stage-pendolo-360.jpg" width="100%" alt="时计 Pendolo 360° 微破框机械星盘" />
-  <br/>
-  <sub><strong>时计 (Pendolo) · 360° 完整机械星盘破框运转</strong> —— 告别平面窗口被左、上、下三边截断的半圆齿轮，升级立体模式后完整星盘与外圈齿牙直接探出舞台左缘，在开放 XR 空间中咬合旋转。</sub>
-</p>
-
-### 十款代表性空间立体与双态词效实拍
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/05-stage-monet-gallery.jpg" width="100%" alt="莫奈 Monet 肖像画框" />
-      <br/>
-      <sub><strong>莫奈 (Monet)</strong> · 与桌面原版 1:1 对齐的低透暗色玻璃画框与右侧滑入动效（支持竖幅画廊框 / 圆角方画切换），悬浮于前景立体视差层，左侧歌词留白与睡莲声波涟漪呼吸对齐</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/06-stage-hanabi-fireworks.jpg" width="100%" alt="花火 Hanabi 破框夜空礼花" />
-      <br/>
-      <sub><strong>花火 (Hanabi)</strong> · 专属独立夜空幕布与菊花/垂柳礼花微破框绽放，平面与立体双模共享完全一致的星屑氛围</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/07-stage-claddagh-orbit.jpg" width="100%" alt="回环 Claddagh 倾斜行星星轨与极点光轴" />
-      <br/>
-      <sub><strong>回环 (Claddagh)</strong> · -20° 破框行星双轨椭圆环横跨左右框外，中央窄带光轴旋转至 <strong>+70° 极点方向</strong>随低频鼓点柔和脉动（平面模式则对齐原版 45° 柔化光轴）</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/08-stage-sonnet-finder.jpg" width="100%" alt="商籁 Sonnet 光学取景框与诗稿排版" />
-      <br/>
-      <sub><strong>商籁 (Sonnet)</strong> · 四角光学宽银幕取景器角标与刻度尺悬浮框外，底层铺设短线边框与镂空巨字诗稿排版</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/09-stage-fume-handwriting.jpg" width="100%" alt="浮名 Fume 印刷出血裁切线与手写笔顺" />
-      <br/>
-      <sub><strong>浮名 (Fume)</strong> · 平面设计级四角印刷出血裁切线、十字准星与呼吸星芒释放至框外，搭配汉字逐笔手写生成</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/10-stage-partita-stairs.jpg" width="100%" alt="云阶 Partita 阶梯乐章与真实逐字节拍" />
-      <br/>
-      <sub><strong>云阶 (Partita)</strong> · 阶梯乐章式错落字句配合 L 形云梯引导线，接入真实逐字时间轴与自动 <code>AMLLDB / QRC / KRC</code> 升阶匹配，告别匀速假扫光</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/11-stage-cappella-sonar.jpg" width="100%" alt="群唱 Cappella 对唱气泡与框外声纳" />
-      <br/>
-      <sub><strong>群唱 (Cappella)</strong> · 随主副唱轮换与人声频段实时驱动左右框外同心声纳波纹，联动对唱聊天室气泡与表情贴纸</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/14-stage-timeline-seek.jpg" width="100%" alt="绘光 Lumiere 与全文时间轴点句跳转" />
-      <br/>
-      <sub><strong>绘光 (Lumiere) & 时间轴跳转</strong> · 底层丁达尔体积聚光灯束与中景焦外光斑（浅色外观下仍坚守暗场质感），随时呼出「时间轴」轻点任意一句歌词即刻跳转进度</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/18-stage-daylight-monet.jpg" width="100%" alt="浅色宣纸莫奈 Monet 与 9 秒微飘肖像框" />
-      <br/>
-      <sub><strong>浅色莫奈 (Monet)</strong> · 跟随「浅色」外观呈现宣纸流沙底幕与深墨排版，右侧肖像画框对齐桌面端 9 秒对角线柔缓漂浮呼吸动效</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/19-stage-cadenza-stereo.jpg" width="100%" alt="心象 Cadenza 立体浮字舞台" />
-      <br/>
-      <sub><strong>心象 (Cadenza) · 立体分层</strong> · 新增第 13 款立体分层支持，纯透明散落字句悬于流沙流体光场前方，呈现轻盈的空间呼吸感</sub>
-    </td>
-  </tr>
-</table>
-
-### 全量 18 款词效与专属「灵魂微调」（完整对齐桌面端官方中文名与双态配色）
-
-除了上述立体破框样式，打开右侧 **「效果」** 面板即可在可视化预览画廊中一键切换 `凝彩 (Tempera)`、`雾笺 (Nebbia)`（雨雪水母凝雾玻璃、呼吸/指擦退散）、`町景 (Machi)`（3D 便利店/车站/九龙街区与雨雪昼夜）、`心象 (Cadenza)`、`倾诉 (Tilt)`、`隐喻 (Metaphor)`、`静止 (Still)`、`调谐 (Tune)`、`流光 (Classic)` 等全部 **18 款原版词效**（译名与顺序 1:1 对齐 `folia-major v0.8.4` 官方 `zh-CN` 规范），以及 `隐现`（像素抖动 + 流体混合）、`莫奈`、`漫游`（长虹玻璃 / 纸纹 / 半调网点 / 色散透镜）、`空`、`通用` **5 套双态封面动态流体背景**。每张词效与背景卡片均内置基于小视口预渲染的 `16:9` 静态效果缩略图（彩蛋：预设演示句为 *Never gonna give you up*），零运行时负担即可一眼直观预览风格。
-
-歌词舞台顶部已彻底移除冗余浮条，把视觉空间完整留给歌词与破框特效；展开右侧 **「效果」** 抽屉时（面板固定位于前景层级，绝不随景深滑块漂移；右侧探出框外的立体装饰会自动平滑内收），还可以调节全部专属微调项（含 `调谐` 8 位像素陪伴角色如 `Kimi` / `GLM`、字体风格与动效强度、**「舞台配色跟随外观」**、`群唱` 内置头像等）、**多源手动搜词换源**、开关**译文 / 音译 / 顶部和声伴唱 / 首尾作词作曲杂讯净化**，或点击最右侧「闭眼」图标一键隐去所有按钮，享受画面零跳变的沉浸聆听。
-
-<p align="center">
-  <img src="docs/screenshots/12-stage-tune-soul-drawer.jpg" width="100%" alt="视觉化效果缩略图画廊与调谐舞台" />
-  <br/>
-  <sub><strong>可视化「效果」预览画廊与调谐舞台</strong> —— 内置全部 18 套词效与 5 套动态背景的 16:9 静态预览缩略图，支持立体分层的 13 款样式附带精致徽章；向下滚动即可微调当前词效专属参数与单曲绑词。</sub>
-</p>
+<div align="center">
+  <img src="docs/images/05-stage-vinyl-partita.jpg" alt="圆形场景画布与云阶逐字歌词" width="880" />
+  <p><sub>圆形场景画布 × 云阶逐字阶梯歌词 × 封面动态流体背景</sub></p>
+</div>
 
 ---
 
-## 三、 陪伴多任务协作的无边框「悬浮歌词」
+### 3. 共享空间透明悬浮歌词（Companion Floating Lyrics）
 
-在头显里一边串流电脑写代码、回消息，一边想看歌词？点击底栏的 **「悬浮歌词」**，主舞台便会无缝交接为一扇**完全透明、零边框**的独立伴随小窗。
+在共享空间中一键切出**独立无边框透明悬浮窗口**，让歌词直接飘浮在浏览器、文档或桌面串流窗口旁：
 
-它开放了 **16 款真透明悬浮词效**，四周自带柔和的光晕边缘羽化，避免发光字体在窗口边界产生割裂感；底部的液态玻璃迷你控制栏在闲置 `3.2 秒` 后会自动隐去，只留下一行行浮在半空中的发光字句，轻点即刻唤醒。
+- **莫奈背靠背双列定制**：悬浮状态下自动呈现「左专辑圆角方画/竖框 + 右光学对齐逐字歌词」的紧致构图，并自动隐去冗余底部波形条。
+- **立体中景 & 轻量控制**：支持时计钟表盘与回环水平星轨立体悬浮；底部播放栏与主舞台完全同源，闲置 3.2 秒后自动隐匿，点击悬浮图标即可无缝切回完整舞台。
 
-<p align="center">
-  <img src="docs/screenshots/15-companion-floating-lyrics.jpg" width="100%" alt="共享空间无边框真透明悬浮歌词伴随小窗" />
-</p>
-
----
-
-## 四、 开放音源、桌面联动与贴心细节
-
-**Folia Space** 完整对齐了桌面版 Folia 的**中立核心 + 可选模组（Folium Mods）**架构，并针对头显内无需摘机扫码的使用习惯补齐了网页自动提取登录、跨源红心收藏、自建混编歌单与本地备份。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/17-settings-sources-tab.jpg" width="100%" alt="内置中立音源与可选模组管理" />
-      <br/>
-      <sub><strong>内置音源与可选社区模组</strong><br/>开箱内置 QQ 音乐（QRC 逐字）、酷狗音乐（KRC 逐字）、头显本地无损音乐、Navidrome 自托管与 PC Folia 联动；支持头显内网页登录自动提取凭证，并可按需挂载社区模组。</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/16-settings-sources-mods.jpg" width="100%" alt="双栏空间设置与背景缩略图选择" />
-      <br/>
-      <sub><strong>双栏空间设置与瓷砖缩放</strong><br/>全新左侧导航 + 无硬框色阶分层设置窗，内置「浅色 / 深色」双主题、<strong>「舞台配色跟随外观」</strong>开关、5 套动态背景可视化预览卡、<code>70%–140%</code> 瓷砖整体大小滑块、底板不透明度调节、睡眠定时与曲库 JSON 备份恢复。</sub>
-    </td>
-  </tr>
-</table>
-
-| 能力维度 | 体验亮点 |
-| :--- | :--- |
-| **多源曲库与真实逐字节拍** | 原生支持 `TTML`（含双人对唱分流与逐字背景和声）、`QRC`、`KRC`、`YRC`、`ELRC` 逐字扫光，自动识别假匀速行并经 `AMLLDB` / `QRC` / `KRC` 升阶补齐，英文音节自动合词并收紧时钟同步 |
-| **社区模组市场与调参桥接** | 接入官方 `folium-compound` 社区模组市场（兼容层显式报告不兼容项），并打通 `folium.registries.tunings`（支持 `K3Panel` 等深度参数调优模组直接内联进统一「效果」面板） |
-| **播放体验与唱片墙增强** | 新增有限墙模式（去重 + 渐暗灰砖边界）、底栏「定位当前曲」、五段均衡器、倍速播放、暂停/恢复淡入淡出、一轮不重复随机与单曲笔记 |
-| **PC Folia 实时联动** | 电脑端开启桌面版 Folia 的 `Stage Mode`，即可通过 USB 或局域网无线桥接，在头显里同步控制电脑播放队列与实时逐字歌词 |
-| **真实音频频谱律动** | 实时采集 2048 点音频频谱并解算五频段能量（低频鼓点、中频、人声、高频），驱动流体背景、星轨光轴与声纳波纹随真实节拍呼吸 |
+<div align="center">
+  <img src="docs/images/06-companion-monet-floating.jpg" alt="共享空间透明悬浮歌词莫奈背靠背布局" width="880" />
+  <p><sub>共享空间透明悬浮歌词 · 莫奈背靠背定制布局与无边框自动隐匿控制条</sub></p>
+</div>
 
 ---
 
-## 五、 快速上手：构建、安装与桌面联动
+### 4. 二级折叠效果面板、10 段音频均衡器与个性化体验
 
-### 1. 环境准备与一键编译
+- **克制的二级折叠效果面板**：一级面板聚合音量、播放顺序、每首随机、场景/歌词样式/背景类型高频开关与快速微调胶囊；点击展开二级缩略图画廊与单样式「更多设置」详情页。
+- **专业 10 段均衡器与 3×3 效果链**：内置水平 / Lo-Fi / 收音机 / 大厅 / 人声 / 低音增强与 2 组自定义槽位，配备低/高频截止、饱和失真、比特降质、抖晃、黑胶噪声、立体声宽度、空间混响与动态压缩 9 项实时效果链调节。
+- **音质信号链、AI 双主题与单曲笔记**：查看当前音频采样率/码率与完整信号链；支持基于曲目封面与情绪一键生成亮/暗双套 AI 视觉主题，并为喜爱曲目记录专属单曲笔记。
 
-- **开发环境**：JDK 21 + Android SDK (`API 35`)
-- **目标设备**：**PICO Space Pro** 真机（`arm64-v8a`，PICO OS 6）或 **PICO Emulator `6.3.1+`**（`x86_64`）
+<div align="center">
+  <img src="docs/images/07-effects-and-audio-eq.jpg" alt="二级折叠效果面板与10段音频均衡器" width="880" />
+  <p><sub>二级折叠效果面板 × 侧挂 10 段参数均衡器与 3×3 音频效果链（Inter + tnum 数值排版）</sub></p>
+</div>
+
+---
+
+## 开放社区模组生态（Folium Mods）
+
+`V0.2.0` 将上游 Folia 的 **Folium 开放模组生态**完整引入 PICO 空间计算平台，同时支持**社区视觉模组**与**可选社区音源模组**：
+
+<div align="center">
+  <img src="docs/images/08-folium-mods-marketplace.jpg" alt="Folium 官方社区模组市场" width="880" />
+  <p><sub>内置官方社区视觉模组市场 · 兼容性自动分级、一键安装与实时预览图</sub></p>
+</div>
+
+### 面向用户的社区模组能力
+- **内置官方模组市场**：在 `设置 → 模组市场` 直接浏览、搜索、按兼容性筛选并一键安装/卸载社区歌词样式、动态背景与深度精调模组（自动校验 SHA-256 与清单兼容性）。
+- **画布与空间无缝兼容**：所有社区视觉模组均受**矩形 / 心形 / 圆形**场景画布裁切约束，并自动在效果面板中以「`社区`」/「`社区 · PICO`」徽标清晰区分来源。
+- **三档性能画质调节**：针对高负载 2D/WebGL 社区模组提供 **原生 `2.0×` / 均衡 `1.5×` / 流畅 `1.0×`** 动态渲染分辨率（DPR）调节，在 PICO Space Pro 上兼顾丝滑帧率与清晰度。
+- **空间能力自动判定与手动覆写**：自动识别模组属于透明可分层词效还是全屏独享舞台（从而决定是否启用立体景深与悬浮歌词支持），也允许用户在模组详情中随时切换「自动 / 强制透明 / 强制不透明」。
+- **中立内核 + 可选社区音源模组**：遵循桌面版中立合规解耦原则，社区音源模组（如 `folium-netease` 或自定义 `.json` 音源清单）均由用户在 `设置 → 音源与模组` 中按需显式启用与挂载。
+
+### 面向开发者的 PICO 空间适配清单（`mod.json`）
+
+桌面端上游 Folia 会自动忽略 `mod.json` 中的未知顶层字段，因此开发者只需在原有 `mod.json` 中追加可选的 `foliaSpace` 块，即可让**同一份 `.zip` 模组包**同时兼容桌面端，并在 PICO 头显上获得 `PICO` 认证标识、精准空间分层与性能保护：
+
+```json
+{
+  "id": "my-spatial-lyrics",
+  "name": "My Spatial Lyrics",
+  "version": "1.0.0",
+  "foliumVersion": 1,
+  "clientEntry": "dist/client.js",
+  "foliaSpace": {
+    "specVersion": 1,
+    "picoOptimized": true,
+    "spatialMode": "transparent-layer",
+    "companionSupported": true,
+    "recommendedPerfTier": "balanced",
+    "maxDpr": 1.5,
+    "safeMarginPct": 8
+  }
+}
+```
+
+> 完整的模组能力接口、`spatialMode` 四种模式语义（`transparent-layer` / `opaque-stage` / `dual-plane` / `volumetric-3d`）与渲染性能建议，请查阅专项技术规范：[**`docs/pico-mod-extension-spec.md`**](docs/pico-mod-extension-spec.md)。
+
+---
+
+## 多音源融合矩阵
+
+顶部导航栏遵循桌面版克制原则，默认仅展示已就绪或已登录的音源入口，点击右侧 `+` 按钮即可随时管理全部音源：
+
+| 音源 | 接入形态 | 歌词与封面能力 | 说明 |
+|---|---|---|---|
+| **本地头显音乐** | 开箱内置 | 内嵌 ID3/FLAC 封面 + `.ttml/.krc/.yrc/.qrc/.lrc` 侧车歌词 | 扫描头显 `Music/FoliaSpace` 等音频目录 |
+| **酷狗音乐** | 开箱内置 | 公共检索/歌单 + 原生 KRC 逐字歌词 | 免登可浏览试听，支持登录同步 |
+| **QQ 音乐** | 开箱内置 | `ptlogin2` 网页/扫码登录 + 原生 3DES QRC 逐字歌词 | 支持歌单、音质切换与跨源逐字歌词补全 |
+| **波点音乐** | 开箱内置 | 扫码 / Cookie 登录 + 歌单检索与播控 | 轻量流行曲库接入 |
+| **YouTube Music** | 开箱内置 | 网页登录 / 匿名检索 + 国际曲库封面 | 适合海外与日韩/欧美曲库 |
+| **飞牛音乐（fnOS）** | 开箱内置 | 自托管 NAS 地址与账号直连 | 家庭局域网私人无损曲库 |
+| **Navidrome / OpenSubsonic** | 开箱内置 | 标准 OpenSubsonic API 直连 | 兼容 Navidrome / Gonic / Subsonic |
+| **LX 洛雪音源脚本** | 开箱内置 | 支持导入与沙箱执行自定义音源脚本 | 扩展自定义解析能力 |
+| **PC Folia 桥接** | 开箱内置 | 通过 USB 反向代理或局域网接管桌面端播控与逐字歌词 | 配合仓库内 `tools/folia-lan-bridge.mjs` 使用 |
+| **社区音源模组（Folium）** | 可选挂载 | 如 `folium-netease`（扫码/网页登录 + YRC 逐字歌词） | 默认关闭，需在设置中显式启用 |
+| **匿名歌词补全** | 可选开启 | AMLLDB TTML + 跨源逐字歌词 / LRCLIB 兜底 | 自动为本地与自托管曲目补齐精美逐字歌词 |
+
+---
+
+## 系统要求与快速开始
+
+### 运行环境
+- **目标设备**：PICO Space Pro（**PICO OS 6**，Android API 35+，`arm64-v8a`）或 PICO Emulator 6.3+（`x86_64`）
+- **本地音乐目录**：将音频（`.flac` / `.mp3` / `.m4a` / `.wav` / `.ogg`）与同名歌词侧车放入头显 `/sdcard/Music/FoliaSpace/`
+
+### 从源码构建与运行
+
+环境要求：**JDK 17**（编译目标 JVM 11/17）、**Android SDK API 35**、**Gradle 8.13**（仓库内置 Wrapper，外部依赖全部来自公开 HTTPS Maven 源，无需 Node 构建步骤）。
 
 ```powershell
-# Windows PowerShell
-.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+# 1. 运行全量 JVM 单元测试（含 169 项架构防呆、歌词解析、音源与持久化单测）
+.\gradlew.bat testDebugUnitTest --no-daemon
+
+# 2. 构建双 ABI 调试安装包（arm64-v8a + x86_64）
+.\gradlew.bat assembleDebug --no-daemon
+
+# 3. 构建发布包（未签名，适用于 PICO VibeLab 云端签名）
+.\gradlew.bat assembleRelease --no-daemon
+
+# 4. 安装并启动到已连接的 PICO 设备或模拟器
+pico-cli app install "app/build/outputs/apk/debug/app-debug.apk" --device <DEVICE_ID> --replace
+pico-cli app launch io.github.chitius.foliaspace --device <DEVICE_ID>
 ```
 
-```bash
-# macOS / Linux
-./gradlew testDebugUnitTest assembleDebug --no-daemon
+### 连接桌面端 Folia（可选）
+
+```powershell
+# 方式 A：USB 直连隧道（有线连接头显时）
+adb -s <DEVICE_ID> reverse tcp:32107 tcp:32107
+adb -s <DEVICE_ID> reverse tcp:32109 tcp:32109
+
+# 方式 B：无线局域网桥接（拔掉数据线后在同一 Wi-Fi 下使用）
+node tools/folia-lan-bridge.mjs
 ```
-
-编译完成后，双架构安装包位于 `app/build/outputs/apk/debug/app-debug.apk`。
-
-### 2. 安装至头显或模拟器
-
-```bash
-# 使用 pico-cli 安装并启动
-pico-cli app install app/build/outputs/apk/debug/app-debug.apk --device <DEVICE_ID> --replace
-pico-cli app launch com.example.foliaspatial.p7f3a9c12 --device <DEVICE_ID>
-
-# 或使用标准 adb
-adb -s <DEVICE_ID> install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s <DEVICE_ID> shell am start -n com.example.foliaspatial.p7f3a9c12/.platform.LaunchActivity
-```
-
-### 3. 连接电脑端桌面版 Folia（可选）
-
-在电脑端 Folia 设置中开启 **Stage Mode** 并复制 Bearer Token：
-
-- **USB 有线零延迟直连**：
-  ```bash
-  adb -s <DEVICE_ID> reverse tcp:32107 tcp:32107
-  adb -s <DEVICE_ID> reverse tcp:32109 tcp:32109
-  ```
-  头显端打开 `设置 → 桥接与自托管`，地址保持 `http://127.0.0.1:32107`，粘贴 Token 即可连接。
-- **Wi-Fi 无线自由联动**（拔掉数据线在房间任意位置使用）：
-  ```bash
-  node tools/folia-lan-bridge.mjs
-  ```
-  将终端打印的局域网地址（如 `http://192.168.x.x:32117`）与 Token 填入头显端桥接页即可。
-
-<details>
-<summary><strong>空间容器架构与工程目录结构（点击展开开发者参考）</strong></summary>
-
-<br/>
-
-原生交互层 100% 基于 **PICO SpatialUI (`com.pico.spatial.ui.design.*`)** 构建，采用双共享空间容器 + 单 WebGL 上下文互斥交接架构（详细渲染对齐手册见 [`docs/folia-effect-parity-playbook.md`](docs/folia-effect-parity-playbook.md)）：
-
-- **`FoliaMainStudio` (`DefaultWindowContainer`)**：无系统磨砂底板的透明主舞台容器，承载无界 Bravais 唱片墙与多平面立体歌词舞台的 `280ms` 纵深交融切换。
-- **`CompanionLyrics` (`WindowContainer`)**：无边框真透明悬浮歌词伴随容器。
-
-```text
-FoliaSpace/
-├── app/src/main/
-│   ├── assets/
-│   │   ├── folia/                     # 内嵌 folia-major (v0.8.4) Web 可视化核心、笔顺库、字体许可证与桥接脚本
-│   │   └── style_previews/            # 18 词效 + 5 背景预渲染 16:9 WebP 静态预览缩略图
-│   ├── java/com/example/foliaspatial/p7f3a9c12/
-│   │   ├── Main.kt                    # SpatialAppScope 双共享空间容器声明
-│   │   ├── audio/                     # 实时 2048 点 FFT 频谱分析、封面缓存与离线合成音频
-│   │   ├── lyrics/                    # TTML/ELRC/LRC 解析、纯音乐识别、杂讯净化与 QRC/KRC/YRC 解密
-│   │   ├── model/                     # 状态契约、双外观主题、18 套词效微调预设与音源模组模型
-│   │   ├── platform/                  # 应用入口与单 WebGL 窗口交接总线 LaunchModeBus
-│   │   ├── player/                    # SpatialPlayerRepository 播放引擎与曲库/绑词/JSON 备份持久化
-│   │   ├── sources/                   # QQ 音乐、酷狗音乐、AMLLDB、LRCLIB、Navidrome、本地扫描与 Stage 桥接
-│   │   └── ui/
-│   │       ├── components/            # Compose Canvas 矢量图标集（含 9 宫格/13 宫格点阵/单层景深空间开关）
-│   │       ├── containers/            # CompanionLyricsWindow 16 引擎真透明悬浮歌词容器（含缩略图网格）
-│   │       ├── screens/               # MainStudioScreen 无顶栏立体歌词舞台与可视化「效果」缩略图抽屉
-│   │       ├── spatial/               # BravaisIceSkate 100× 画布引擎、OKLab 双态调色、双栏设置窗与玻璃材质体系
-│   │       └── web/                   # WebViewAssetLoader 同源宿主、高分 DPR 锁定与透视补偿协议桥
-│   └── res/                           # 3 层 Display P3 空间启动器图标、3D SDF 与自适应浅/深色内标
-├── design/assets/app-icon/            # 1024×1024 Display P3 三层空间图标源文件与合成预览
-├── docs/                              # 实拍演示图集 (docs/screenshots/) 与桌面级动效对齐手册
-├── tools/
-│   ├── folia-lan-bridge.mjs           # 零依赖桌面端 PC Folia 局域网无线反向代理脚本
-│   └── generate-style-previews.mjs    # 可复现的 23 张样式预览缩略图渲染产线
-├── NOTICE                             # 上游精确 Commit、对应源码复现步骤与修改记录（AGPL-3.0 §5/§6）
-└── LICENSE                            # GNU Affero General Public License v3.0
-```
-
-</details>
 
 ---
 
-## 六、 致谢与上游归属 (Credits & Acknowledgments)
+## 空间架构与工程质量
 
-**Folia Space** 站在优秀开源设计与工程的肩膀之上，在此向原版作者及开源社区致以诚挚谢意：
-
-### 1. 原版核心项目 —— [Folia (`chthollyphile/folia-major`)](https://github.com/chthollyphile/folia-major)
-- **上游仓库**：<https://github.com/chthollyphile/folia-major>
-- **原作者与维护者**：[**@chthollyphile**](https://github.com/chthollyphile) 及全体 `folia-major` 贡献者
-- **上游许可证**：**GNU Affero General Public License v3.0 (AGPL-3.0)**
-- **对应上游提交（Corresponding Source）**：[`a5e21ea224109b714782c855e3498c132630b546`](https://github.com/chthollyphile/folia-major/commit/a5e21ea224109b714782c855e3498c132630b546)（`main` 分支 `2026-12-25`，`package.json` 版本 `0.8.4`）
-- **衍生与致敬说明**：
-  - 本项目内嵌的 `app/src/main/assets/folia/` 前端可视化核心由上述未修改上游提交执行 `npx vite build --base=./` 直接构建生成，仅额外新增了可读未混淆的 [`folia-spatial-bridge.js`](app/src/main/assets/folia/folia-spatial-bridge.js) 并在 [`index.html`](app/src/main/assets/folia/index.html) 头部引入该桥接脚本；完整修改内容、日期与复现构建步骤见根目录 [`NOTICE`](./NOTICE)。
-  - 同时在 Kotlin / PICO SpatialUI 原生层移植了其标志性的 `12×8` Bravais 蒙德里安唱片墙网格模板、动态流体着色器美学、`QRC` / `KRC` 逐字歌词解密逻辑以及中立音源 + `Folium` 模组架构。
-  - 没有 `folia-major` 惊艳的设计想象力，就不会有 `Folia Space` 在三维空间中的延伸。如果你喜欢这套视觉语言，请务必前往上游仓库为原版 **[`chthollyphile/folia-major`](https://github.com/chthollyphile/folia-major)** 点亮 Star！
-
-### 2. 开放歌词生态与第三方开源组件
-- **[Apple Music-like Lyrics TTML Database (`AMLLDB`)](https://github.com/Steve-xmh/amll-ttml-db)**（[**@Steve-xmh**](https://github.com/Steve-xmh) 与社区贡献者）：提供高质量匿名逐字 `TTML` 歌词匹配。
-- **[LRCLIB](https://lrclib.net/)**：提供开放同步歌词检索兜底服务。
-- **图形与着色器引擎**：**[PixiJS v8](https://pixijs.com/)**（MIT）、**[Three.js](https://threejs.org/)**（MIT）、**[@paper-design/shaders](https://github.com/paper-design/shaders)**（MIT）。
-- **开源像素字体**（用于 `调谐 (Tune)` 词效，完整许可证文本随附于 [`app/src/main/assets/folia/licenses/tune/`](app/src/main/assets/folia/licenses/tune/)，均遵循 **SIL Open Font License 1.1**）：
-  - **Ark Pixel Font（方舟像素字体）** — Copyright © TakWolf
-  - **BoutiqueBitmap9x9（精品点阵体 9×9）** — Copyright © Luke Liu / BoutiqueBitmap9x9 Contributors
-  - **Fusion Pixel Font（缝合像素字体）** — Copyright © TakWolf
-  - **Galmuri** — Copyright © Minseo Lee (`quiple`)
-- **空间计算与基础库**：**[PICO Spatial SDK & SpatialUI](https://developer-cn.picoxr.com/)**、**[OkHttp](https://square.github.io/okhttp/)**（Apache-2.0）、**[ZXing Core](https://github.com/zxing/zxing)**（Apache-2.0）、**[AndroidX WebKit](https://developer.android.com/jetpack/androidx/releases/webkit)**（Apache-2.0）。
+- **双容器共享空间与 WebGL 互斥交接**：主工作室（`FoliaMainStudio`）与悬浮歌词窗口（`CompanionLyrics`）采用挂载后卸载的单例 WebGL 交接协议，避免多上下文抢占导致的 `VK_ERROR_DEVICE_LOST`。
+- **统一 UI 与空间几何防呆体系**：
+  - `XrZLayers` 单调深度注册表确保放大卡片永不遮挡顶部/底部控制条、抽屉与弹窗；
+  - `FoliaNowPlayingCapsule` 三端统一播放栏、`SpatialOverlayDismiss` 统一外部点击关闭、`VisualConfigPrefsStore` 60 键对称持久化；
+  - `FoliaHttpClients.shared` 全局共享单一 OkHttp `ConnectionPool` 与 `Dispatcher`，全仓 15+ 网络客户端零线程池泄漏；
+  - 169 项自动化 JVM 单测（含 `ArchitectureGuardrailsTest` 校验 Z 轴单调序、60 键读写对称、导航事件编解码与上游 Web CSS 钩子存在性）。
 
 ---
 
-## 七、 开源许可证与合规声明 (License — AGPL-3.0)
+## 版本历程
 
-本项目衍生自采用 **GNU AGPL-3.0** 授权的 [`chthollyphile/folia-major`](https://github.com/chthollyphile/folia-major)，因此 **Folia Space** 整体同样遵循 **[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)** 开源发布：
+### `V0.2.0`（当前版本）
+- **全新视觉与排版升级**：启用新版 2 层 3D/SDF 应用图标；全仓接入轻量 `Inter`（400–800）+ OpenType `tnum` 等宽数字排版；播放栏实时歌词与全仓悬浮消息气泡全面统一为克制的中性液态玻璃配色。
+- **场景画布与舞台进化**：新增**矩形 / 心形 / 圆形**三大场景画布、节拍搏动联动、轮廓边缘流光与背景可读性叠色；精调回环 3D 椭圆轨道与莫奈/云阶/群唱渲染精度。
+- **悬浮歌词全面打磨**：莫奈新增悬浮专属「左专辑砖块 + 右光学对齐歌词」背靠背布局并自动隐藏底部波形条；主舞台与悬浮歌词样式跨窗同步并自动提示兼容切换；统一纯图标返回与悬浮模式激活态切换键。
+- **专业音频与面板重构**：效果面板重构为桌面同款二级折叠架构；新增完整 10 段参数均衡器 + 3×3 效果链侧挂处理器、音质档位与信号链展示。
+- **多音源与社区模组生态**：扩充**波点音乐、YouTube Music、飞牛音乐、LX 洛雪脚本**四大音源；上线 **Folium 社区视觉模组市场**、三档性能 DPR 调节、`PICO` 空间能力声明规范与手控覆写。
+- **深度架构加固**：修复主舞台 30 Hz 重组、倍速时钟平滑、粘性提示气泡等 7 项核心隐患，统一三端播放胶囊与全局 HTTP 连接池，补齐 169 项防呆单测。
 
-- 你可以自由运行、研究、修改与再分发本项目源码；
-- 任何包含本项目（或其 `folia-major` 衍生部分）的修改版、APK 二进制分发或网络交互服务部署，**必须**同样以 **AGPL-3.0** 完整公开对应源码，并保留上游与本项目的版权声明及字体 OFL 许可文件；
-- 本仓库仅作 **XR 空间交互与实时歌词可视化技术学习与研究**，不存储、不托管、不分发任何受版权保护的商业音乐音频文件；所有在线音源请求与账号凭证均仅由用户在本地头显沙盒内自主发起与保存。请支持正版音乐与创作者权益。
+### `V0.1.0`
+- 首个 PICO VibeLab 公开版本：实现无界/有限布拉维唱片墙、`-4°` 歌单竖脊、18 套歌词引擎与 5 套流体背景四平面立体舞台、透明悬浮歌词窗口及基础多音源支持。
+
+---
+
+## 开源协议与致谢
+
+- 本项目内嵌构建自 [**`folia-major`**](https://github.com/chthollyphile/folia-major) 的视觉引擎，整体遵循 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源协议。个人学习与使用不受限制；公开发行或修改再分发请遵守 AGPL-3.0 条款。
+- 衷心致谢 [**Folia (`folia-major`)**](https://github.com/chthollyphile/folia-major) 原作者团队打造的非凡视觉美学与 Folium 模组生态，以及 **PICO Spatial SDK / SpatialUI** 团队提供的空间计算能力支持。

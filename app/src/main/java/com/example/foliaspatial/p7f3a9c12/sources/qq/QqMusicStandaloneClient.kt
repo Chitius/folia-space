@@ -10,18 +10,18 @@ import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaCookieUtils
+import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import com.example.foliaspatial.p7f3a9c12.sources.optCleanString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -65,11 +65,11 @@ object QqMusicStandaloneClient {
     private val PTUICB_REGEX = Regex("""ptuiCB\((.*)\)""", RegexOption.DOT_MATCHES_ALL)
     private val PTUICB_ARG_REGEX = Regex("""'((?:\\.|[^'])*)'""")
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = FoliaHttpClients.newClient(
+        connectTimeoutSec = 8L,
+        readTimeoutSec = 15L,
+        writeTimeoutSec = 15L,
+    )
 
     private val noRedirectClient = httpClient.newBuilder()
         .followRedirects(false)
@@ -117,10 +117,10 @@ object QqMusicStandaloneClient {
             runCatching {
                 val normalized = rawCookie.replace("\r", " ").replace("\n", "; ").trim()
                 require(normalized.isNotBlank()) { "Cookie 不能为空" }
-                val cookieMap = parseCookieHeader(normalized)
+                val cookieMap = FoliaCookieUtils.parseCookieMap(normalized)
                 val uin = extractUinFromCookies(cookieMap)
                 require(uin.isNotBlank()) { "Cookie 中未找到有效的 uin / p_uin" }
-                val cookieString = formatCookieMap(cookieMap)
+                val cookieString = FoliaCookieUtils.formatCookieHeader(cookieMap)
                 val avatar = "https://q1.qlogo.cn/g?b=qq&nk=$uin&s=640"
                 val existingNick = prefs(ctx).getString(KEY_NICKNAME, "").orEmpty()
                 val nickname = existingNick.ifBlank { "QQ 用户 ${uin.takeLast(4)}" }
@@ -151,7 +151,7 @@ object QqMusicStandaloneClient {
                 .build()
             noRedirectClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("获取 QQ 二维码失败: HTTP ${resp.code}")
-                val setCookies = collectSetCookies(resp.headers("Set-Cookie"))
+                val setCookies = FoliaCookieUtils.parseSetCookieHeaders(resp.headers("Set-Cookie"))
                 val qrsig = setCookies["qrsig"].orEmpty()
                 if (qrsig.isBlank()) error("响应中未返回 qrsig")
                 val pngBytes = resp.body?.bytes() ?: error("二维码图片为空")
@@ -182,7 +182,7 @@ object QqMusicStandaloneClient {
             val bodyText: String
             noRedirectClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("轮询扫码状态失败: HTTP ${resp.code}")
-                mergedCookies.putAll(collectSetCookies(resp.headers("Set-Cookie")))
+                mergedCookies.putAll(FoliaCookieUtils.parseSetCookieHeaders(resp.headers("Set-Cookie")))
                 bodyText = resp.body?.string().orEmpty()
             }
 
@@ -213,13 +213,15 @@ object QqMusicStandaloneClient {
                     .header("User-Agent", DEFAULT_UA)
                     .header("Referer", "https://y.qq.com/")
                     .apply {
-                        if (mergedCookies.isNotEmpty()) header("Cookie", formatCookieMap(mergedCookies))
+                        if (mergedCookies.isNotEmpty()) {
+                            header("Cookie", FoliaCookieUtils.formatCookieHeader(mergedCookies))
+                        }
                     }
                     .get()
                     .build()
                 val location = runCatching {
                     noRedirectClient.newCall(rReq).execute().use { rResp ->
-                        mergedCookies.putAll(collectSetCookies(rResp.headers("Set-Cookie")))
+                        mergedCookies.putAll(FoliaCookieUtils.parseSetCookieHeaders(rResp.headers("Set-Cookie")))
                         rResp.header("Location").orEmpty()
                     }
                 }.getOrDefault("")
@@ -235,7 +237,7 @@ object QqMusicStandaloneClient {
             val nickname = nicknameArg.ifBlank { "QQ 用户 ${uin.takeLast(4)}" }
             val avatar = "https://q1.qlogo.cn/g?b=qq&nk=$uin&s=640"
             prefs(ctx).edit()
-                .putString(KEY_COOKIE, formatCookieMap(mergedCookies))
+                .putString(KEY_COOKIE, FoliaCookieUtils.formatCookieHeader(mergedCookies))
                 .putString(KEY_UIN, uin)
                 .putString(KEY_NICKNAME, nickname)
                 .putString(KEY_AVATAR, avatar)
@@ -1031,39 +1033,6 @@ object QqMusicStandaloneClient {
         val inner = m.groupValues[1]
         return PTUICB_ARG_REGEX.findAll(inner).map { it.groupValues[1] }.toList()
     }
-
-    private fun collectSetCookies(headers: List<String>): Map<String, String> {
-        val out = linkedMapOf<String, String>()
-        for (header in headers) {
-            val firstPair = header.substringBefore(';').trim()
-            val eqIdx = firstPair.indexOf('=')
-            if (eqIdx <= 0) continue
-            val name = firstPair.substring(0, eqIdx).trim()
-            val value = firstPair.substring(eqIdx + 1).trim()
-            if (name.isNotEmpty() && value.isNotEmpty()) {
-                out[name] = value
-            }
-        }
-        return out
-    }
-
-    private fun parseCookieHeader(cookieHeader: String): Map<String, String> {
-        val out = linkedMapOf<String, String>()
-        for (part in cookieHeader.split(';')) {
-            val trimmed = part.trim()
-            val eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) continue
-            val name = trimmed.substring(0, eqIdx).trim()
-            val value = trimmed.substring(eqIdx + 1).trim()
-            if (name.isNotEmpty() && value.isNotEmpty()) {
-                out[name] = value
-            }
-        }
-        return out
-    }
-
-    private fun formatCookieMap(map: Map<String, String>): String =
-        map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
     private fun extractUinFromCookies(cookies: Map<String, String>): String {
         val raw = cookies["uin"]

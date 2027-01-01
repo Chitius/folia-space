@@ -442,4 +442,83 @@ class LyricSanitizerAndBackupTest {
         assertEquals("First real lyric", rawLinesArr.getJSONObject(1).getString("translation"))
         assertEquals("di yi ju", rawLinesArr.getJSONObject(1).getString("romanization"))
     }
+
+    @Test
+    fun unifiedLyricSearchResolvesNetEaseSongIdAndRanksNetEaseYrcCandidates() {
+        val trackWithNumeric = TrackItem(
+            id = "ne_186016",
+            title = "晴天",
+            artist = "周杰伦",
+            album = "叶惠美",
+            durationMs = 269_000L,
+            sourceType = MusicSourceType.NETEASE_CLOUD,
+            sourceRef = "186016",
+            numericSongId = 186016L,
+        )
+        val trackFallbackSourceRef = trackWithNumeric.copy(numericSongId = 0L, id = "custom_1", sourceRef = "29759733")
+        val trackFallbackPrefixedId = trackWithNumeric.copy(numericSongId = 0L, id = "ne_1901371647", sourceRef = "bad")
+        assertEquals(186016L, UnifiedLyricSearchService.resolveNetEaseNumericSongId(trackWithNumeric))
+        assertEquals(29759733L, UnifiedLyricSearchService.resolveNetEaseNumericSongId(trackFallbackSourceRef))
+        assertEquals(1901371647L, UnifiedLyricSearchService.resolveNetEaseNumericSongId(trackFallbackPrefixedId))
+
+        val neTtml = LyricSanitizer.serializeLinesToTtml(
+            listOf(
+                LyricLine(
+                    index = 0,
+                    startMs = 1_000L,
+                    endMs = 4_000L,
+                    text = "故事的小黄花",
+                    syllables = listOf(
+                        LyricSyllable("故事的", 1_000L, 2_200L),
+                        LyricSyllable("小黄花", 2_200L, 4_000L),
+                    ),
+                    translation = "Little yellow flower",
+                ),
+            ),
+        )
+        val reparsed = LyricParser.parse(neTtml, formatHint = "YRC·逐字", durationMs = 269_000L)
+        assertEquals(1, reparsed.size)
+        assertEquals("故事的小黄花", reparsed[0].text)
+        assertEquals(2, reparsed[0].syllables.size)
+
+        val neCandidate = LyricCandidate(
+            id = "netease:186016",
+            providerLabel = "网易云音乐",
+            formatLabel = "YRC·逐字",
+            title = "晴天",
+            artist = "周杰伦",
+            durationMs = 269_000L,
+            isWordByWord = true,
+            hasTranslation = true,
+            rawLyrics = neTtml,
+            previewSnippet = "故事的小黄花",
+        )
+        val qqCandidate = neCandidate.copy(
+            id = "qq:0039MnYb0qxYhV",
+            providerLabel = "QQ 音乐",
+            formatLabel = "QRC·逐字",
+            rawLyrics = neTtml + " ",
+        )
+        val lrcCandidate = LyricCandidate(
+            id = "lrclib:1",
+            providerLabel = "LRCLIB",
+            formatLabel = "LRC",
+            title = "晴天",
+            artist = "周杰伦",
+            durationMs = 269_000L,
+            isWordByWord = false,
+            rawLyrics = "[00:01.00]故事的小黄花",
+            previewSnippet = "故事的小黄花",
+        )
+        val ranked = UnifiedLyricSearchService.rankAndDeduplicateCandidates(
+            candidates = listOf(lrcCandidate, qqCandidate, neCandidate),
+            query = "晴天 周杰伦",
+            durationMsHint = 269_000L,
+        )
+        // Note: qqCandidate trimmed rawLyrics equals neCandidate -> dedup keeps higher-scoring 网易云音乐 first!
+        assertEquals(2, ranked.size)
+        assertEquals("netease:186016", ranked[0].id)
+        assertEquals("网易云音乐", ranked[0].providerLabel)
+        assertEquals("lrclib:1", ranked[1].id)
+    }
 }

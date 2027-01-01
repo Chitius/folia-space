@@ -33,7 +33,6 @@ class RealAudioFftAnalyzer(private val context: Context) {
     companion object {
         const val FFT_SIZE = 2048
         const val HALF_BINS = FFT_SIZE / 2
-        const val SMOOTHING = 0.10
 
         private val hannWindow = DoubleArray(FFT_SIZE) { i ->
             0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))
@@ -192,13 +191,14 @@ class RealAudioFftAnalyzer(private val context: Context) {
         val dataSize: Long,
     )
 
+    private val stateLock = Any()
+
     private var visualizer: Visualizer? = null
     private var vizBuffer: ByteArray = ByteArray(0)
     private var vizZeroFrames = 0
     private var hasSeenLiveVisualizerSignal = false
     private var vizPollCounter = 0
     private var vizRollingPeakMag: Double = 22.0
-    private var prevRawBassEnergy: Double = 0.0
 
     private var wavMeta: WavMeta? = null
     private var wavRaf: RandomAccessFile? = null
@@ -207,50 +207,53 @@ class RealAudioFftAnalyzer(private val context: Context) {
     private val smoothedBins = DoubleArray(HALF_BINS)
 
     fun attachToTrack(audioPath: String?) {
-        releaseWav()
-        if (audioPath.isNullOrBlank() || !audioPath.endsWith(".wav", ignoreCase = true)) return
-        val file = File(audioPath)
-        if (!file.exists() || !file.canRead()) return
-        runCatching {
-            val meta = parseWavHeader(file) ?: return
-            wavMeta = meta
-            wavRaf = RandomAccessFile(file, "r")
-            smoothedBins.fill(0.0)
-            Log.i(FFT_TAG, "Attached direct PCM 2048-FFT to ${file.name} (${meta.sampleRate}Hz, ${meta.channels}ch)")
-        }.onFailure {
-            Log.w(FFT_TAG, "Failed to open wav for PCM FFT: ${it.message}")
+        synchronized(stateLock) {
+            releaseWavLocked()
+            if (audioPath.isNullOrBlank() || !audioPath.endsWith(".wav", ignoreCase = true)) return
+            val file = File(audioPath)
+            if (!file.exists() || !file.canRead()) return
+            runCatching {
+                val meta = parseWavHeader(file) ?: return
+                wavMeta = meta
+                wavRaf = RandomAccessFile(file, "r")
+                smoothedBins.fill(0.0)
+                Log.i(FFT_TAG, "Attached direct PCM 2048-FFT to ${file.name} (${meta.sampleRate}Hz, ${meta.channels}ch)")
+            }.onFailure {
+                Log.w(FFT_TAG, "Failed to open wav for PCM FFT: ${it.message}")
+            }
         }
     }
 
     fun attachVisualizer(mediaPlayer: MediaPlayer?) {
-        releaseVisualizer()
-        val mp = mediaPlayer ?: return
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            Log.i(FFT_TAG, "RECORD_AUDIO not granted; using direct PCM 2048-FFT / envelope")
-            return
-        }
-        runCatching {
-            val sessionId = mp.audioSessionId
-            if (sessionId <= 0) return
-            val viz = Visualizer(sessionId).apply {
-                val range = Visualizer.getCaptureSizeRange()
-                captureSize = range[1].coerceAtMost(1024)
-                enabled = true
+        synchronized(stateLock) {
+            releaseVisualizerLocked()
+            val mp = mediaPlayer ?: return
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                Log.i(FFT_TAG, "RECORD_AUDIO not granted; using direct PCM 2048-FFT / envelope")
+                return
             }
-            vizBuffer = ByteArray(viz.captureSize)
-            visualizer = viz
-            vizZeroFrames = 0
-            hasSeenLiveVisualizerSignal = false
-            vizPollCounter = 0
-            vizRollingPeakMag = 22.0
-            prevRawBassEnergy = 0.0
-            Log.i(FFT_TAG, "Attached Android Visualizer FFT (session=$sessionId, size=${viz.captureSize})")
-        }.onFailure {
-            Log.w(FFT_TAG, "Visualizer attach unavailable: ${it.message}")
+            runCatching {
+                val sessionId = mp.audioSessionId
+                if (sessionId <= 0) return
+                val viz = Visualizer(sessionId).apply {
+                    val range = Visualizer.getCaptureSizeRange()
+                    captureSize = range[1].coerceAtMost(1024)
+                    enabled = true
+                }
+                vizBuffer = ByteArray(viz.captureSize)
+                visualizer = viz
+                vizZeroFrames = 0
+                hasSeenLiveVisualizerSignal = false
+                vizPollCounter = 0
+                vizRollingPeakMag = 22.0
+                Log.i(FFT_TAG, "Attached Android Visualizer FFT (session=$sessionId, size=${viz.captureSize})")
+            }.onFailure {
+                Log.w(FFT_TAG, "Visualizer attach unavailable: ${it.message}")
+            }
         }
     }
 
@@ -273,121 +276,123 @@ class RealAudioFftAnalyzer(private val context: Context) {
             )
         }
 
-        // Tier 1: Hardware/mixer Visualizer FFT — never permanently lock out on quiet song intros!
-        val viz = visualizer
-        if (viz != null) {
-            vizPollCounter++
-            val shouldPoll = hasSeenLiveVisualizerSignal || vizZeroFrames <= 90 || (vizPollCounter % 3 == 0)
-            if (shouldPoll) {
-                val ok = runCatching { viz.getFft(vizBuffer) }.getOrDefault(Visualizer.ERROR)
-                if (ok == Visualizer.SUCCESS && vizBuffer.size >= 4) {
-                    val half = vizBuffer.size / 2
-                    val mags = DoubleArray(half)
-                    var framePeakMag = 0.0
-                    // Android Visualizer.getFft packs DC in [0] and Nyquist in [1] (both real);
-                    // complex frequency bins start at k = 1.
-                    for (k in 1 until half) {
-                        val re = vizBuffer[2 * k].toDouble()
-                        val im = if (2 * k + 1 < vizBuffer.size) vizBuffer[2 * k + 1].toDouble() else 0.0
-                        val mag = hypot(re, im)
-                        mags[k] = mag
-                        if (mag > framePeakMag) framePeakMag = mag
-                    }
-                    if (framePeakMag < 1.0 && abs(vizBuffer[1].toDouble()) >= 1.0) {
-                        framePeakMag = abs(vizBuffer[1].toDouble())
-                    }
-                    if (framePeakMag >= 1.0) {
-                        hasSeenLiveVisualizerSignal = true
-                        vizZeroFrames = 0
-                        vizRollingPeakMag = if (framePeakMag > vizRollingPeakMag) {
-                            vizRollingPeakMag + (framePeakMag - vizRollingPeakMag) * 0.48
-                        } else {
-                            (vizRollingPeakMag * 0.992).coerceAtLeast(10.0)
-                        }
-                        val refPeak = vizRollingPeakMag.coerceIn(10.0, 128.0)
-                        val bins = DoubleArray(half)
-                        bins[0] = 0.0
+        synchronized(stateLock) {
+            // Tier 1: Hardware/mixer Visualizer FFT — never permanently lock out on quiet song intros!
+            val viz = visualizer
+            if (viz != null) {
+                vizPollCounter++
+                val shouldPoll = hasSeenLiveVisualizerSignal || vizZeroFrames <= 90 || (vizPollCounter % 3 == 0)
+                if (shouldPoll) {
+                    val ok = runCatching { viz.getFft(vizBuffer) }.getOrDefault(Visualizer.ERROR)
+                    if (ok == Visualizer.SUCCESS && vizBuffer.size >= 4) {
+                        val half = vizBuffer.size / 2
+                        val mags = DoubleArray(half)
+                        var framePeakMag = 0.0
+                        // Android Visualizer.getFft packs DC in [0] and Nyquist in [1] (both real);
+                        // complex frequency bins start at k = 1.
                         for (k in 1 until half) {
-                            val normMag = (mags[k] / refPeak).coerceIn(0.0, 1.25)
-                            val db = 20.0 * log10(normMag + 1e-6)
-                            bins[k] = (((db + 46.0) / 46.0) * 255.0).coerceIn(0.0, 255.0)
+                            val re = vizBuffer[2 * k].toDouble()
+                            val im = if (2 * k + 1 < vizBuffer.size) vizBuffer[2 * k + 1].toDouble() else 0.0
+                            val mag = hypot(re, im)
+                            mags[k] = mag
+                            if (mag > framePeakMag) framePeakMag = mag
                         }
-                        val smoothLen = minOf(bins.size, smoothedBins.size)
-                        for (k in 0 until smoothLen) {
-                            val prev = smoothedBins[k]
-                            val target = bins[k]
-                            val retain = if (target > prev) 0.06 else 0.22
-                            smoothedBins[k] = retain * prev + (1.0 - retain) * target
+                        if (framePeakMag < 1.0 && abs(vizBuffer[1].toDouble()) >= 1.0) {
+                            framePeakMag = abs(vizBuffer[1].toDouble())
                         }
-                        return magnitudesToFoliaSnapshot(
-                            dbBins255 = smoothedBins.copyOfRange(0, smoothLen),
-                            sampleRateHz = wavMeta?.sampleRate ?: 44100,
-                            sourceLabel = "原生 Visualizer FFT",
-                        )
-                    } else if (hasSeenLiveVisualizerSignal) {
-                        // Genuine quiet rest / vocal pause inside an active song: decay smoothly instead of fake BPM!
-                        val smoothLen = minOf(half, smoothedBins.size)
-                        for (k in 0 until smoothLen) {
-                            smoothedBins[k] *= 0.72
+                        if (framePeakMag >= 1.0) {
+                            hasSeenLiveVisualizerSignal = true
+                            vizZeroFrames = 0
+                            vizRollingPeakMag = if (framePeakMag > vizRollingPeakMag) {
+                                vizRollingPeakMag + (framePeakMag - vizRollingPeakMag) * 0.48
+                            } else {
+                                (vizRollingPeakMag * 0.992).coerceAtLeast(10.0)
+                            }
+                            val refPeak = vizRollingPeakMag.coerceIn(10.0, 128.0)
+                            val bins = DoubleArray(half)
+                            bins[0] = 0.0
+                            for (k in 1 until half) {
+                                val normMag = (mags[k] / refPeak).coerceIn(0.0, 1.25)
+                                val db = 20.0 * log10(normMag + 1e-6)
+                                bins[k] = (((db + 46.0) / 46.0) * 255.0).coerceIn(0.0, 255.0)
+                            }
+                            val smoothLen = minOf(bins.size, smoothedBins.size)
+                            for (k in 0 until smoothLen) {
+                                val prev = smoothedBins[k]
+                                val target = bins[k]
+                                val retain = if (target > prev) 0.06 else 0.22
+                                smoothedBins[k] = retain * prev + (1.0 - retain) * target
+                            }
+                            return magnitudesToFoliaSnapshot(
+                                dbBins255 = smoothedBins.copyOfRange(0, smoothLen),
+                                sampleRateHz = wavMeta?.sampleRate ?: 44100,
+                                sourceLabel = "原生 Visualizer FFT",
+                            )
+                        } else if (hasSeenLiveVisualizerSignal) {
+                            // Genuine quiet rest / vocal pause inside an active song: decay smoothly instead of fake BPM!
+                            val smoothLen = minOf(half, smoothedBins.size)
+                            for (k in 0 until smoothLen) {
+                                smoothedBins[k] *= 0.72
+                            }
+                            return magnitudesToFoliaSnapshot(
+                                dbBins255 = smoothedBins.copyOfRange(0, smoothLen),
+                                sampleRateHz = wavMeta?.sampleRate ?: 44100,
+                                sourceLabel = "原生 Visualizer FFT",
+                            )
+                        } else {
+                            vizZeroFrames++
                         }
-                        return magnitudesToFoliaSnapshot(
-                            dbBins255 = smoothedBins.copyOfRange(0, smoothLen),
-                            sampleRateHz = wavMeta?.sampleRate ?: 44100,
-                            sourceLabel = "原生 Visualizer FFT",
-                        )
-                    } else {
-                        vizZeroFrames++
                     }
+                } else {
+                    vizZeroFrames++
                 }
-            } else {
-                vizZeroFrames++
             }
-        }
 
-        // Tier 2: Direct PCM 2048-point Hann-windowed Radix-2 FFT on local WAV
-        val meta = wavMeta
-        val raf = wavRaf
-        if (meta != null && raf != null && meta.bitsPerSample == 16 && meta.channels in 1..2) {
-            val bytesPerFrame = meta.channels * 2
-            val framePos = ((positionMs.coerceAtLeast(0L) / 1000.0) * meta.sampleRate).toLong()
-            val totalFrames = (meta.dataSize / bytesPerFrame).coerceAtLeast(1L)
-            val wrappedStart = ((framePos - FFT_SIZE / 2).coerceAtLeast(0L)) % totalFrames
-            val maxStart = (totalFrames - FFT_SIZE).coerceAtLeast(0L)
-            val readFrame = wrappedStart.coerceIn(0L, maxStart)
-            val readBytes = minOf(FFT_SIZE * bytesPerFrame, pcmByteBuf.size)
-            val readOk = runCatching {
-                raf.seek(meta.dataOffset + readFrame * bytesPerFrame)
-                raf.readFully(pcmByteBuf, 0, readBytes)
-                true
-            }.getOrDefault(false)
+            // Tier 2: Direct PCM 2048-point Hann-windowed Radix-2 FFT on local WAV
+            val meta = wavMeta
+            val raf = wavRaf
+            if (meta != null && raf != null && meta.bitsPerSample == 16 && meta.channels in 1..2) {
+                val bytesPerFrame = meta.channels * 2
+                val framePos = ((positionMs.coerceAtLeast(0L) / 1000.0) * meta.sampleRate).toLong()
+                val totalFrames = (meta.dataSize / bytesPerFrame).coerceAtLeast(1L)
+                val wrappedStart = ((framePos - FFT_SIZE / 2).coerceAtLeast(0L)) % totalFrames
+                val maxStart = (totalFrames - FFT_SIZE).coerceAtLeast(0L)
+                val readFrame = wrappedStart.coerceIn(0L, maxStart)
+                val readBytes = minOf(FFT_SIZE * bytesPerFrame, pcmByteBuf.size)
+                val readOk = runCatching {
+                    raf.seek(meta.dataOffset + readFrame * bytesPerFrame)
+                    raf.readFully(pcmByteBuf, 0, readBytes)
+                    true
+                }.getOrDefault(false)
 
-            if (readOk) {
-                var frameCount = 0
-                var bi = 0
-                while (frameCount < FFT_SIZE && bi + bytesPerFrame <= readBytes) {
-                    val sampleL = ((pcmByteBuf[bi + 1].toInt() shl 8) or (pcmByteBuf[bi].toInt() and 0xFF)).toShort() / 32768.0
-                    val mono = if (meta.channels == 2) {
-                        val sampleR = ((pcmByteBuf[bi + 3].toInt() shl 8) or (pcmByteBuf[bi + 2].toInt() and 0xFF)).toShort() / 32768.0
-                        0.5 * (sampleL + sampleR)
-                    } else {
-                        sampleL
+                if (readOk) {
+                    var frameCount = 0
+                    var bi = 0
+                    while (frameCount < FFT_SIZE && bi + bytesPerFrame <= readBytes) {
+                        val sampleL = ((pcmByteBuf[bi + 1].toInt() shl 8) or (pcmByteBuf[bi].toInt() and 0xFF)).toShort() / 32768.0
+                        val mono = if (meta.channels == 2) {
+                            val sampleR = ((pcmByteBuf[bi + 3].toInt() shl 8) or (pcmByteBuf[bi + 2].toInt() and 0xFF)).toShort() / 32768.0
+                            0.5 * (sampleL + sampleR)
+                        } else {
+                            sampleL
+                        }
+                        pcmMonoBuf[frameCount] = mono
+                        bi += bytesPerFrame
+                        frameCount++
                     }
-                    pcmMonoBuf[frameCount] = mono
-                    bi += bytesPerFrame
-                    frameCount++
+                    while (frameCount < FFT_SIZE) {
+                        pcmMonoBuf[frameCount++] = 0.0
+                    }
+                    val rawBins = pcmSamplesToDbBins255(pcmMonoBuf, minDb = -74.0, maxDb = -10.0)
+                    for (k in 0 until HALF_BINS) {
+                        smoothedBins[k] = 0.12 * smoothedBins[k] + 0.88 * rawBins[k]
+                    }
+                    return magnitudesToFoliaSnapshot(
+                        dbBins255 = smoothedBins,
+                        sampleRateHz = meta.sampleRate,
+                        sourceLabel = "实时 PCM 2048-FFT",
+                    )
                 }
-                while (frameCount < FFT_SIZE) {
-                    pcmMonoBuf[frameCount++] = 0.0
-                }
-                val rawBins = pcmSamplesToDbBins255(pcmMonoBuf, minDb = -74.0, maxDb = -10.0)
-                for (k in 0 until HALF_BINS) {
-                    smoothedBins[k] = 0.12 * smoothedBins[k] + 0.88 * rawBins[k]
-                }
-                return magnitudesToFoliaSnapshot(
-                    dbBins255 = smoothedBins,
-                    sampleRateHz = meta.sampleRate,
-                    sourceLabel = "实时 PCM 2048-FFT",
-                )
             }
         }
 
@@ -465,6 +470,12 @@ class RealAudioFftAnalyzer(private val context: Context) {
             ((b[o + 3].toInt() and 0xFF) shl 24)
 
     fun releaseVisualizer() {
+        synchronized(stateLock) {
+            releaseVisualizerLocked()
+        }
+    }
+
+    private fun releaseVisualizerLocked() {
         visualizer?.let { v ->
             runCatching { v.enabled = false }
             runCatching { v.release() }
@@ -474,17 +485,18 @@ class RealAudioFftAnalyzer(private val context: Context) {
         hasSeenLiveVisualizerSignal = false
         vizPollCounter = 0
         vizRollingPeakMag = 22.0
-        prevRawBassEnergy = 0.0
     }
 
-    private fun releaseWav() {
+    private fun releaseWavLocked() {
         runCatching { wavRaf?.close() }
         wavRaf = null
         wavMeta = null
     }
 
     fun release() {
-        releaseVisualizer()
-        releaseWav()
+        synchronized(stateLock) {
+            releaseVisualizerLocked()
+            releaseWavLocked()
+        }
     }
 }

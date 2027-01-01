@@ -13,6 +13,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +31,16 @@ data class QueueSessionSnapshot(
  */
 class UserLibraryPersistence(
     private val storageDir: File,
+    private val asyncDiskWrites: Boolean = false,
 ) {
+    private val diskWriter: ExecutorService? = if (asyncDiskWrites) {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "FoliaLibraryDiskWriter").apply { isDaemon = true }
+        }
+    } else {
+        null
+    }
+
     private val likedTracks = mutableListOf<TrackItem>()
     private val pinnedTiles = mutableListOf<PlaylistTile>()
     private val recentTracks = mutableListOf<TrackItem>()
@@ -560,17 +571,21 @@ class UserLibraryPersistence(
         currentTrack: TrackItem?,
         positionMs: Long,
     ) {
-        val root = JSONObject()
-        val queueArr = JSONArray()
-        for (item in queue.take(MAX_QUEUE_TRACKS)) {
-            queueArr.put(trackToJson(item))
+        val queueSnapshot = queue.take(MAX_QUEUE_TRACKS)
+        val clampedPos = positionMs.coerceAtLeast(0L)
+        enqueueDiskWrite {
+            val root = JSONObject()
+            val queueArr = JSONArray()
+            for (item in queueSnapshot) {
+                queueArr.put(trackToJson(item))
+            }
+            root.put("queue", queueArr)
+            if (currentTrack != null) {
+                root.put("currentTrack", trackToJson(currentTrack))
+            }
+            root.put("positionMs", clampedPos)
+            writeJsonAtomically(queueFile, root.toString())
         }
-        root.put("queue", queueArr)
-        if (currentTrack != null) {
-            root.put("currentTrack", trackToJson(currentTrack))
-        }
-        root.put("positionMs", positionMs.coerceAtLeast(0L))
-        writeJsonAtomically(queueFile, root.toString())
     }
 
     @Synchronized
@@ -661,57 +676,78 @@ class UserLibraryPersistence(
     }
 
     private fun persistLibraryToDisk() {
-        val root = JSONObject()
+        val likedSnapshot = likedTracks.toList()
+        val pinnedSnapshot = pinnedTiles.toList()
+        val recentSnapshot = recentTracks.toList()
+        val customPlaylistsSnapshot = customPlaylists.toList()
+        val offsetsSnapshot = LinkedHashMap(lyricOffsetsMs)
+        val songNotesSnapshot = songNotes.values.toList()
 
-        val likedArr = JSONArray()
-        for (track in likedTracks) {
-            likedArr.put(trackToJson(track))
-        }
-        root.put("likedTracks", likedArr)
+        enqueueDiskWrite {
+            val root = JSONObject()
 
-        val pinnedArr = JSONArray()
-        for (tile in pinnedTiles) {
-            pinnedArr.put(tileToJson(tile))
-        }
-        root.put("pinnedTiles", pinnedArr)
-
-        val recentArr = JSONArray()
-        for (track in recentTracks) {
-            recentArr.put(trackToJson(track))
-        }
-        root.put("recentTracks", recentArr)
-
-        val customPlaylistsArr = JSONArray()
-        for (playlist in customPlaylists) {
-            customPlaylistsArr.put(customPlaylistToJson(playlist))
-        }
-        root.put("customPlaylists", customPlaylistsArr)
-
-        val offsetsObj = JSONObject()
-        for ((trackId, offset) in lyricOffsetsMs) {
-            if (offset != 0L) {
-                offsetsObj.put(trackId, offset)
+            val likedArr = JSONArray()
+            for (track in likedSnapshot) {
+                likedArr.put(trackToJson(track))
             }
-        }
-        root.put("lyricOffsetsMs", offsetsObj)
+            root.put("likedTracks", likedArr)
 
-        val songNotesArr = JSONArray()
-        for (noteRecord in songNotes.values) {
-            songNotesArr.put(songNoteToJson(noteRecord))
-        }
-        root.put("songNotes", songNotesArr)
+            val pinnedArr = JSONArray()
+            for (tile in pinnedSnapshot) {
+                pinnedArr.put(tileToJson(tile))
+            }
+            root.put("pinnedTiles", pinnedArr)
 
-        writeJsonAtomically(libraryFile, root.toString())
+            val recentArr = JSONArray()
+            for (track in recentSnapshot) {
+                recentArr.put(trackToJson(track))
+            }
+            root.put("recentTracks", recentArr)
+
+            val customPlaylistsArr = JSONArray()
+            for (playlist in customPlaylistsSnapshot) {
+                customPlaylistsArr.put(customPlaylistToJson(playlist))
+            }
+            root.put("customPlaylists", customPlaylistsArr)
+
+            val offsetsObj = JSONObject()
+            for ((trackId, offset) in offsetsSnapshot) {
+                if (offset != 0L) {
+                    offsetsObj.put(trackId, offset)
+                }
+            }
+            root.put("lyricOffsetsMs", offsetsObj)
+
+            val songNotesArr = JSONArray()
+            for (noteRecord in songNotesSnapshot) {
+                songNotesArr.put(songNoteToJson(noteRecord))
+            }
+            root.put("songNotes", songNotesArr)
+
+            writeJsonAtomically(libraryFile, root.toString())
+        }
     }
 
     private fun persistBoundLyricsToDisk() {
-        val root = JSONObject()
-        val arr = JSONArray()
-        for (record in boundLyrics.values) {
-            arr.put(boundLyricToJson(record))
+        val recordsSnapshot = boundLyrics.values.toList()
+        enqueueDiskWrite {
+            val root = JSONObject()
+            val arr = JSONArray()
+            for (record in recordsSnapshot) {
+                arr.put(boundLyricToJson(record))
+            }
+            root.put("boundLyrics", arr)
+            writeJsonAtomically(boundLyricsFile, root.toString())
         }
-        root.put("boundLyrics", arr)
-        writeJsonAtomically(boundLyricsFile, root.toString())
+    }
+
+    private fun enqueueDiskWrite(task: () -> Unit) {
+        val executor = diskWriter
+        if (executor == null) {
+            runCatching(task)
+        } else {
+            runCatching { executor.execute { runCatching(task) } }
+        }
     }
 
     private fun writeJsonAtomically(targetFile: File, content: String) {
@@ -785,7 +821,7 @@ class UserLibraryPersistence(
         )
 
         fun create(ctx: Context): UserLibraryPersistence =
-            UserLibraryPersistence(ctx.applicationContext.filesDir)
+            UserLibraryPersistence(ctx.applicationContext.filesDir, asyncDiskWrites = true)
 
         fun trackToJson(track: TrackItem): JSONObject {
             val obj = JSONObject()

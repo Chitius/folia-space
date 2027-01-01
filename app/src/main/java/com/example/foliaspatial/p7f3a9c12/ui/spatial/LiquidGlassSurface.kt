@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +29,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,9 +61,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import com.example.foliaspatial.p7f3a9c12.R
 import com.example.foliaspatial.p7f3a9c12.model.ChromeThemeMode
+import com.example.foliaspatial.p7f3a9c12.ui.components.VolumeSpeakerGlyph
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.SliderColors
 import com.pico.spatial.ui.design.SliderDefaults
+import com.pico.spatial.ui.design.Switch
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextFieldColors
 import com.pico.spatial.ui.design.TextFieldDefaults
@@ -75,6 +78,7 @@ import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.MaterialHighlight
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -89,6 +93,8 @@ internal data class FoliaChromePalette(
     val isDark: Boolean,
     val inkPrimary: Color,
     val inkSecondary: Color,
+    val lyricLiveInk: Color,
+    val likeInk: Color,
     val divider: Color,
     val chipFill: Color,
     val chipActiveFill: Color,
@@ -96,11 +102,8 @@ internal data class FoliaChromePalette(
     val cardFill: Color,
     val cardBorder: Color,
     val playButtonFill: Color,
-    val playButtonBorder: Color,
     val playButtonIcon: Color,
-    val hoverFill: Color,
     val inputBg: Color,
-    val inputFocusedBg: Color,
     val cyanInk: Color,
     val cyanDot: Color,
     val cyanFill: Color,
@@ -113,7 +116,6 @@ internal data class FoliaChromePalette(
     val errorInk: Color,
     val navInk: Color,
     val navChipFill: Color,
-    val navChipBorder: Color,
     val navBubbleFillBrush: Brush,
     val navBorderBrush: Brush,
     val bubbleFillBrush: Brush,
@@ -123,6 +125,7 @@ internal data class FoliaChromePalette(
     val navFresnelRimColor: Color,
     val modalCardBrush: Brush,
     val modalCardBorder: Color,
+    val modalCardBorderBrush: Brush,
     val modalSectionFill: Color,
     val modalSubtleFill: Color,
     val modalSectionBorder: Color,
@@ -133,13 +136,14 @@ internal data class FoliaChromePalette(
     val modalCyanFill: Color,
     val modalCyanBorder: Color,
     val modalRoseFill: Color,
-    val modalRoseBorder: Color,
 )
 
 internal val LightPearlChromePalette = FoliaChromePalette(
     isDark = false,
     inkPrimary = Color(0xFF162840),
     inkSecondary = Color(0xFF52657D),
+    lyricLiveInk = Color(0xC7162840),
+    likeInk = Color(0xFFE11D48),
     divider = Color(0x307C93B0),
     chipFill = Color(0xD6DCE5F1),
     chipActiveFill = Color(0xF7FFFFFF),
@@ -147,11 +151,8 @@ internal val LightPearlChromePalette = FoliaChromePalette(
     cardFill = Color(0xCCFFFFFF),
     cardBorder = Color(0x2E7E95B3),
     playButtonFill = Color(0xFFD3DFEE),
-    playButtonBorder = Color.Transparent,
     playButtonIcon = Color(0xFF162840),
-    hoverFill = Color(0x28285FC2),
     inputBg = Color(0xE6E2EAF4),
-    inputFocusedBg = Color(0xFAFFFFFF),
     cyanInk = Color(0xFF1748A6),
     cyanDot = Color(0xFF285FC2),
     cyanFill = Color(0xFFC5D8F6),
@@ -164,7 +165,6 @@ internal val LightPearlChromePalette = FoliaChromePalette(
     errorInk = Color(0xFFB33745),
     navInk = Color(0xFF1A4694),
     navChipFill = Color(0xFFD1E1F7),
-    navChipBorder = Color(0xFF8AAEE0),
     navBubbleFillBrush = Brush.linearGradient(
         colors = listOf(
             Color(0xF4E6EFFB),
@@ -210,6 +210,13 @@ internal val LightPearlChromePalette = FoliaChromePalette(
         ),
     ),
     modalCardBorder = Color(0x668DA3C0),
+    modalCardBorderBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0x88FFFFFF),
+            0.35f to Color(0x668DA3C0),
+            1.00f to Color(0x528DA3C0),
+        ),
+    ),
     modalSectionFill = Color(0xFFFFFFFF),
     modalSubtleFill = Color(0xFFE2E9F3),
     modalSectionBorder = Color(0x28768EAC),
@@ -220,101 +227,107 @@ internal val LightPearlChromePalette = FoliaChromePalette(
     modalCyanFill = Color(0xFFDCE9FC),
     modalCyanBorder = Color(0x805486D6),
     modalRoseFill = Color(0xFFFDE6E8),
-    modalRoseBorder = Color(0x66E16B78),
 )
 
 internal val ObsidianDarkChromePalette = FoliaChromePalette(
     isDark = true,
-    inkPrimary = Color(0xFFEFF3F8),
-    inkSecondary = Color(0xFF949DAA),
-    divider = Color(0x22B8CBE0),
-    chipFill = Color(0xCC171A21),
-    chipActiveFill = Color(0xEB232833),
-    chipBorder = Color(0x308EA4C0),
-    cardFill = Color(0xCC181C24),
-    cardBorder = Color(0x1C90A8C8),
-    playButtonFill = Color(0xFF222630),
-    playButtonBorder = Color.Transparent,
-    playButtonIcon = Color(0xFFE8ECF2),
-    hoverFill = Color(0x228AB8F0),
-    inputBg = Color(0xDC0C0E12),
-    inputFocusedBg = Color(0xF212151C),
-    cyanInk = Color(0xFF9CCEFF),
+    inkPrimary = Color(0xFFF0F2F6),
+    inkSecondary = Color(0xFF939AA6),
+    lyricLiveInk = Color(0xFFCED6E2),
+    likeInk = Color(0xFFFB7185),
+    divider = Color(0x14FFFFFF),
+    chipFill = Color(0xCC191B21),
+    chipActiveFill = Color(0xEB262932),
+    chipBorder = Color(0x13FFFFFF),
+    cardFill = Color(0xCC181A20),
+    cardBorder = Color(0x0DFFFFFF),
+    playButtonFill = Color(0xFF23262E),
+    playButtonIcon = Color(0xFFECEFF4),
+    inputBg = Color(0xDC0E0F13),
+    cyanInk = Color(0xFF9ECFFF),
     cyanDot = Color(0xFF5CAEFF),
-    cyanFill = Color(0xD91A283B),
-    cyanBorder = Color(0x525B8EC4),
+    cyanFill = Color(0xD61B2738),
+    cyanBorder = Color(0x2E6CA8F2),
     amberInk = Color(0xFFFDE68A),
     amberDot = Color(0xFFEAB308),
-    amberFill = Color(0x2CEAB308),
-    amberBorder = Color(0x78EAB308),
+    amberFill = Color(0x28EAB308),
+    amberBorder = Color(0x3BEAB308),
     successInk = Color(0xFF4ADE80),
     errorInk = Color(0xFFF87171),
-    navInk = Color(0xFFD6E4F5),
-    navChipFill = Color(0xD91B2636),
-    navChipBorder = Color(0x455B88B8),
-    navBubbleFillBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xF21C2029),
-            Color(0xEC161A22),
-            Color(0xF0191E27),
+    navInk = Color(0xFFE0E6F0),
+    navChipFill = Color(0xD91B2330),
+    navBubbleFillBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xF01C1E25),
+            0.48f to Color(0xEC16181E),
+            1.00f to Color(0xF0181A21),
         ),
     ),
-    navBorderBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0x42D8E8FA),
-            Color(0x1A7896BC),
-            Color(0x2A94B4DC),
+    navBorderBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0x1DFFFFFF),
+            0.38f to Color(0x0DFFFFFF),
+            1.00f to Color(0x06FFFFFF),
         ),
     ),
     bubbleFillBrush = Brush.verticalGradient(
         colorStops = arrayOf(
-            0.00f to Color(0xF0171920),
-            0.42f to Color(0xEA101217),
-            1.00f to Color(0xEE13161C),
+            0.00f to Color(0xEE17181D),
+            0.46f to Color(0xEA111216),
+            1.00f to Color(0xEE131419),
         ),
     ),
     popoverFillBrush = Brush.verticalGradient(
         colorStops = arrayOf(
-            0.00f to Color(0xF7171920),
-            0.52f to Color(0xF4101217),
-            1.00f to Color(0xF714171E),
+            0.00f to Color(0xF718191F),
+            0.52f to Color(0xF5111217),
+            1.00f to Color(0xF714151B),
         ),
     ),
-    specularBorderBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0x36DCE8F8),
-            Color(0x147890B0),
-            Color(0x2290AACA),
+    specularBorderBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0x18FFFFFF),
+            0.35f to Color(0x0BFFFFFF),
+            1.00f to Color(0x05FFFFFF),
         ),
     ),
-    fresnelRimColor = Color(0x125690C8),
-    navFresnelRimColor = Color(0x165E9AD4),
+    fresnelRimColor = Color(0x07FFFFFF),
+    navFresnelRimColor = Color(0x0AFFFFFF),
     modalCardBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF14171F),
-            Color(0xFF0F1218),
-            Color(0xFF12151C),
+            Color(0xFF15161B),
+            Color(0xFF101116),
+            Color(0xFF13141A),
         ),
     ),
-    modalCardBorder = Color(0x3894AAC8),
-    modalSectionFill = Color(0xFF1A1E28),
-    modalSubtleFill = Color(0xFF131720),
-    modalSectionBorder = Color(0x1C96ADC8),
-    modalChipFill = Color(0xFF212633),
-    modalChipActiveFill = Color(0xFF2C3445),
-    modalAmberFill = Color(0xFF2B2314),
-    modalAmberBorder = Color(0x55C48A2A),
-    modalCyanFill = Color(0xFF1A2A40),
-    modalCyanBorder = Color(0x664A84C6),
-    modalRoseFill = Color(0xFF2E1820),
-    modalRoseBorder = Color(0x55C44358),
+    modalCardBorder = Color(0x15FFFFFF),
+    modalCardBorderBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0x1BFFFFFF),
+            0.32f to Color(0x0BFFFFFF),
+            1.00f to Color(0x05FFFFFF),
+        ),
+    ),
+    modalSectionFill = Color(0xFF1A1C22),
+    modalSubtleFill = Color(0xFF13151B),
+    modalSectionBorder = Color(0x0CFFFFFF),
+    modalChipFill = Color(0xFF21242D),
+    modalChipActiveFill = Color(0xFF2C313E),
+    modalAmberFill = Color(0xFF282115),
+    modalAmberBorder = Color(0x36C48A2A),
+    modalCyanFill = Color(0xFF192638),
+    modalCyanBorder = Color(0x38548ED0),
+    modalRoseFill = Color(0xFF2A181F),
 )
 
 internal val LocalFoliaChromePalette = staticCompositionLocalOf { LightPearlChromePalette }
 
 @Composable
-internal fun currentFoliaLogoResId(): Int =
-    if (LocalFoliaChromePalette.current.isDark) R.drawable.ic_folia_logo_dark else R.drawable.ic_folia_logo
+internal fun currentFoliaLogoResId(): Int = if (LocalFoliaChromePalette.current.isDark) {
+    R.drawable.ic_folia_logo_dark_dual
+} else {
+    R.mipmap.ic_spatial_launcher
+}
 
 @Composable
 internal fun ProvideFoliaChromeTheme(
@@ -335,6 +348,12 @@ internal val GlassInkPrimary: Color
 
 internal val GlassInkSecondary: Color
     @Composable get() = LocalFoliaChromePalette.current.inkSecondary
+
+internal val GlassLyricLiveInk: Color
+    @Composable get() = LocalFoliaChromePalette.current.lyricLiveInk
+
+internal val GlassLikeInk: Color
+    @Composable get() = LocalFoliaChromePalette.current.likeInk
 
 internal val GlassDivider: Color
     @Composable get() = LocalFoliaChromePalette.current.divider
@@ -357,20 +376,11 @@ internal val GlassCardBorder: Color
 internal val GlassPlayButtonFill: Color
     @Composable get() = LocalFoliaChromePalette.current.playButtonFill
 
-internal val GlassPlayButtonBorder: Color
-    @Composable get() = LocalFoliaChromePalette.current.playButtonBorder
-
 internal val GlassPlayButtonIcon: Color
     @Composable get() = LocalFoliaChromePalette.current.playButtonIcon
 
-internal val GlassHoverFill: Color
-    @Composable get() = LocalFoliaChromePalette.current.hoverFill
-
 internal val GlassInputBg: Color
     @Composable get() = LocalFoliaChromePalette.current.inputBg
-
-internal val GlassInputFocusedBg: Color
-    @Composable get() = LocalFoliaChromePalette.current.inputFocusedBg
 
 internal val GlassCyanInk: Color
     @Composable get() = LocalFoliaChromePalette.current.cyanInk
@@ -410,24 +420,6 @@ internal val GlassNavInk: Color
 internal val GlassNavChipFill: Color
     @Composable get() = LocalFoliaChromePalette.current.navChipFill
 
-internal val GlassNavChipBorder: Color
-    @Composable get() = LocalFoliaChromePalette.current.navChipBorder
-
-internal val GlassNavBubbleFillBrush: Brush
-    @Composable get() = LocalFoliaChromePalette.current.navBubbleFillBrush
-
-internal val GlassNavBorderBrush: Brush
-    @Composable get() = LocalFoliaChromePalette.current.navBorderBrush
-
-internal val GlassBubbleFillBrush: Brush
-    @Composable get() = LocalFoliaChromePalette.current.bubbleFillBrush
-
-internal val GlassPopoverFillBrush: Brush
-    @Composable get() = LocalFoliaChromePalette.current.popoverFillBrush
-
-internal val GlassSpecularBorderBrush: Brush
-    @Composable get() = LocalFoliaChromePalette.current.specularBorderBrush
-
 /**
  * Layered Liquid Glass bubble surface:
  * - In Light Pearl (`!palette.isDark && useHardwareMaterial`), pairs PICO OS 6 hardware spatial glass
@@ -460,9 +452,9 @@ internal fun Modifier.liquidGlassBubble(
     return withMaterial
         .background(fillBrush, shape)
         .drawBehind {
-            // Unified 3-layer optical finish inspired by Thru3D menu_surface.gdshader:
-            // upper-left directional skylight + bottom-right reflected cobalt/glacial pool.
-            val skylightColor = if (palette.isDark) Color(0x0DFFFFFF) else Color(0x52FFFFFF)
+            // Unified 3-layer optical finish: restrained neutral top catch-light in dark obsidian,
+            // pearlescent skylight + glacial pool in light pearl.
+            val skylightColor = if (palette.isDark) Color(0x07FFFFFF) else Color(0x52FFFFFF)
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(skylightColor, Color.Transparent),
@@ -478,7 +470,7 @@ internal fun Modifier.liquidGlassBubble(
                 ),
             )
         }
-        .border(if (palette.isDark) 0.75.dp else 0.85.dp, borderBrush, shape)
+        .border(if (palette.isDark) 0.55.dp else 0.85.dp, borderBrush, shape)
 }
 
 @Composable
@@ -501,7 +493,7 @@ internal fun Modifier.liquidGlassNavBubble(
     return withMaterial
         .background(palette.navBubbleFillBrush, shape)
         .drawBehind {
-            val skylightColor = if (palette.isDark) Color(0x10FFFFFF) else Color(0x58FFFFFF)
+            val skylightColor = if (palette.isDark) Color(0x09FFFFFF) else Color(0x58FFFFFF)
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(skylightColor, Color.Transparent),
@@ -517,7 +509,7 @@ internal fun Modifier.liquidGlassNavBubble(
                 ),
             )
         }
-        .border(if (palette.isDark) 0.75.dp else 0.85.dp, palette.navBorderBrush, shape)
+        .border(if (palette.isDark) 0.55.dp else 0.85.dp, palette.navBorderBrush, shape)
 }
 
 @Composable
@@ -529,6 +521,25 @@ internal fun liquidGlassInputColors(): TextFieldColors =
         placeholderColor = GlassInkSecondary,
         errorColor = GlassErrorInk,
     )
+
+@Composable
+internal fun modalLiquidGlassInputColors(): TextFieldColors {
+    val chrome = LocalFoliaChromePalette.current
+    return TextFieldDefaults.textFieldColors(
+        textColor = GlassInkPrimary,
+        backgroundColor = chrome.modalSubtleFill,
+        focusedColor = GlassCyanInk,
+        placeholderColor = GlassInkSecondary,
+        errorColor = GlassErrorInk,
+    )
+}
+
+internal fun formatMediaDurationMs(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return "%02d:%02d".format(Locale.US, min, sec)
+}
 
 /**
  * High-contrast theme-adaptive [SliderColors] so tracks and thumbs stay crisp and legible
@@ -672,8 +683,8 @@ internal fun SpatialDwellTooltipPill(
     val yOffsetPx = with(density) { topOffsetDp.roundToPx() }
     val idleY = if (placementBelow) (-5).dp else 5.dp
     val pillShape = RoundedCornerShape(12.dp)
-    val fill = if (chrome.isDark) Color(0xF21A1F2B) else Color(0xF7FFFFFF)
-    val borderCol = if (chrome.isDark) Color(0x3894AAC8) else Color(0x4D7E95B3)
+    val fill = if (chrome.isDark) Color(0xF416181E) else Color(0xF7FFFFFF)
+    val borderCol = if (chrome.isDark) Color(0x16FFFFFF) else Color(0x4D7E95B3)
 
     Layout(
         modifier = modifier,
@@ -744,11 +755,13 @@ internal fun SpatialHoverVolumePopover(
     val density = LocalDensity.current
     val yOffsetPx = with(density) { topOffsetDp.roundToPx() }
     val pillShape = RoundedCornerShape(23.dp)
-    val fill = if (chrome.isDark) Color(0xF4181C26) else Color(0xF8FFFFFF)
-    val borderCol = if (chrome.isDark) Color(0x3D94AAC8) else Color(0x4D7E95B3)
-    val trackColor = if (chrome.isDark) Color(0x38DCE6F5) else Color(0x3D526580)
-    val activeAccent = Color(0xFF3477F6)
-    val thumbFill = if (chrome.isDark) Color(0xFF1F2430) else Color(0xFFFFFFFF)
+    val fill = if (chrome.isDark) Color(0xF615171D) else Color(0xF8FFFFFF)
+    val borderCol = if (chrome.isDark) Color(0x16FFFFFF) else Color(0x4D7E95B3)
+    val trackColor = if (chrome.isDark) Color(0x26FFFFFF) else Color(0x3D526580)
+    val activeAccent = if (chrome.isDark) Color(0xC8FFFFFF) else Color(0xFF3477F6)
+    val thumbFill = Color(0xFFFFFFFF)
+    val thumbStroke = if (chrome.isDark) Color(0x330A0C12) else activeAccent
+    val thumbStrokeWidthDp = if (chrome.isDark) 1.0.dp else 1.8.dp
 
     var pillPointerHovered by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
@@ -830,7 +843,7 @@ internal fun SpatialHoverVolumePopover(
                         style = PicoTheme.typography.bodyTiny.copy(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                        ),
+                        ).merge(FoliaTabularNumeralStyle),
                         color = if (isMuted) Color(0xFFDC2626) else GlassInkPrimary,
                         maxLines = 1,
                     )
@@ -908,10 +921,10 @@ internal fun SpatialHoverVolumePopover(
                                 center = Offset(centerX, thumbY),
                             )
                             drawCircle(
-                                color = activeAccent,
+                                color = thumbStroke,
                                 radius = thumbR,
                                 center = Offset(centerX, thumbY),
-                                style = Stroke(width = 1.8.dp.toPx()),
+                                style = Stroke(width = thumbStrokeWidthDp.toPx()),
                             )
                         }
                     }
@@ -926,6 +939,273 @@ internal fun SpatialHoverVolumePopover(
                 y = yOffsetPx,
             )
         }
+    }
+}
+
+/**
+ * State holder for anchoring a [SpatialDwellTooltipPill] from a trigger inside a `.clip(...)`
+ * liquid-glass capsule to an unclipped sibling overlay host.
+ */
+internal class SpatialDwellAnchorState(
+    val group: SpatialHoverEffectGroup,
+) {
+    var triggerCenterXPx by mutableFloatStateOf(Float.NaN)
+        private set
+
+    fun triggerBehavior(): SpatialHoverEffectGroup =
+        group.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder)
+
+    fun trackPositionModifier(): Modifier = Modifier.onGloballyPositioned { coords ->
+        triggerCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
+    }
+
+    fun relativeCenterXPx(hostRootLeftPx: Float): Float = triggerCenterXPx - hostRootLeftPx
+
+    val isMeasured: Boolean get() = !triggerCenterXPx.isNaN()
+}
+
+@Composable
+internal fun rememberSpatialDwellAnchor(): SpatialDwellAnchorState =
+    remember { SpatialDwellAnchorState(SpatialHoverEffectGroup.obtain()) }
+
+/**
+ * Self-contained unclipped anchor wrapper pairing any interactive trigger with a
+ * compositor-native [SpatialDwellTooltipPill].
+ *
+ * The [content] lambda receives a pre-configured `triggerModifier` carrying
+ * `spatialHoverEffectGroup(TriggerAndResponder)` and horizontal center tracking so callers
+ * avoid repeating `SpatialHoverEffectGroup.obtain()` + `onGloballyPositioned` boilerplate.
+ *
+ * Note: Do not place inside a `.clip(...)` capsule Row if the tooltip extends outside that
+ * clip; for clipped capsule controls, use [rememberSpatialDwellAnchor] with a sibling
+ * [SpatialDwellTooltipPill] outside the clipped Row.
+ */
+@Composable
+internal fun SpatialDwellTooltipAnchor(
+    label: String,
+    modifier: Modifier = Modifier,
+    showTooltip: Boolean = true,
+    dwellMillis: Int = 550,
+    placementBelow: Boolean = false,
+    topOffsetDp: Dp = if (placementBelow) 52.dp else (-38).dp,
+    zOffsetDp: Dp = 4.dp,
+    content: @Composable (triggerModifier: Modifier) -> Unit,
+) {
+    val anchor = rememberSpatialDwellAnchor()
+    var hostRootLeftPx by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            hostRootLeftPx = coords.positionInRoot().x
+        },
+    ) {
+        val triggerMod = Modifier
+            .spatialHoverEffectGroup(anchor.triggerBehavior())
+            .then(anchor.trackPositionModifier())
+        content(triggerMod)
+        if (showTooltip && anchor.isMeasured) {
+            SpatialDwellTooltipPill(
+                label = label,
+                group = anchor.group,
+                anchorCenterXPx = anchor.relativeCenterXPx(hostRootLeftPx),
+                dwellMillis = dwellMillis,
+                placementBelow = placementBelow,
+                topOffsetDp = topOffsetDp,
+                zOffsetDp = zOffsetDp,
+            )
+        }
+    }
+}
+
+/**
+ * Shared state connecting a [SpatialVolumeSpeakerButton] inside a clipped capsule Row with
+ * an unclipped sibling [SpatialHoverVolumePopover].
+ */
+internal class SpatialVolumePopoverAnchorState(
+    val hoverGroup: SpatialHoverEffectGroup,
+) {
+    var buttonRootCenterXPx by mutableFloatStateOf(Float.NaN)
+        internal set
+    var speakerPointerHovered by mutableStateOf(false)
+        internal set
+
+    val isMeasured: Boolean get() = !buttonRootCenterXPx.isNaN()
+    fun relativeCenterXPx(hostRootLeftPx: Float): Float = buttonRootCenterXPx - hostRootLeftPx
+}
+
+@Composable
+internal fun rememberSpatialVolumePopoverAnchor(): SpatialVolumePopoverAnchorState =
+    remember { SpatialVolumePopoverAnchorState(SpatialHoverEffectGroup.obtain()) }
+
+@Composable
+internal fun SpatialHoverVolumePopover(
+    volume: Float,
+    isMuted: Boolean,
+    anchorState: SpatialVolumePopoverAnchorState,
+    hostRootLeftPx: Float,
+    onVolumeChange: (Float) -> Unit,
+    topOffsetDp: Dp = (-148).dp,
+    modifier: Modifier = Modifier,
+) {
+    if (!anchorState.isMeasured) return
+    SpatialHoverVolumePopover(
+        volume = volume,
+        isMuted = isMuted,
+        group = anchorState.hoverGroup,
+        anchorCenterXPx = anchorState.relativeCenterXPx(hostRootLeftPx),
+        speakerPointerHovered = anchorState.speakerPointerHovered,
+        onVolumeChange = onVolumeChange,
+        topOffsetDp = topOffsetDp,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Unified speaker mute button + hover-reveal vertical volume popover (preserves white fill &
+ * white knob in Dark mode, crisp blue accent in Light mode).
+ *
+ * - Pass [popoverAnchor] when placed inside a `.clip(...)` capsule Row so the caller renders
+ *   [SpatialHoverVolumePopover] as an unclipped sibling using the same anchor state.
+ * - Omit [popoverAnchor] (`null`) for standalone unclipped placements where this button renders
+ *   its own hover volume popover directly above itself.
+ */
+@Composable
+internal fun SpatialVolumeSpeakerButton(
+    volume: Float,
+    isMuted: Boolean,
+    onToggleMute: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp,
+    iconSize: Dp = 14.dp,
+    showPopover: Boolean = true,
+    topOffsetDp: Dp = (-148).dp,
+    popoverAnchor: SpatialVolumePopoverAnchorState? = null,
+) {
+    val activeAnchor = popoverAnchor ?: rememberSpatialVolumePopoverAnchor()
+    val triggerModifier = Modifier
+        .size(size)
+        .onGloballyPositioned { coords ->
+            activeAnchor.buttonRootCenterXPx = coords.positionInRoot().x + coords.size.width * 0.5f
+        }
+        .pointerInput(activeAnchor) {
+            awaitPointerEventScope {
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    when (ev.type) {
+                        PointerEventType.Enter -> activeAnchor.speakerPointerHovered = true
+                        PointerEventType.Exit -> activeAnchor.speakerPointerHovered = false
+                    }
+                }
+            }
+        }
+
+    if (popoverAnchor != null) {
+        SpatialHoverBackingBox(
+            onClick = onToggleMute,
+            active = isMuted,
+            activeFill = Color(0x28DC2626),
+            hoverGroup = activeAnchor.hoverGroup.behavior(
+                SpatialHoverEffectGroup.Behavior.TriggerAndResponder,
+            ),
+            modifier = modifier.then(triggerModifier),
+        ) {
+            VolumeSpeakerGlyph(
+                muted = isMuted,
+                level = volume,
+                tint = if (isMuted) Color(0xFFDC2626) else GlassInkPrimary,
+                size = iconSize,
+            )
+        }
+    } else {
+        var hostRootLeftPx by remember { mutableFloatStateOf(0f) }
+        Box(
+            modifier = modifier.onGloballyPositioned { coords ->
+                hostRootLeftPx = coords.positionInRoot().x
+            },
+        ) {
+            SpatialHoverBackingBox(
+                onClick = onToggleMute,
+                active = isMuted,
+                activeFill = Color(0x28DC2626),
+                hoverGroup = activeAnchor.hoverGroup.behavior(
+                    SpatialHoverEffectGroup.Behavior.TriggerAndResponder,
+                ),
+                modifier = triggerModifier,
+            ) {
+                VolumeSpeakerGlyph(
+                    muted = isMuted,
+                    level = volume,
+                    tint = if (isMuted) Color(0xFFDC2626) else GlassInkPrimary,
+                    size = iconSize,
+                )
+            }
+            if (showPopover) {
+                SpatialHoverVolumePopover(
+                    volume = volume,
+                    isMuted = isMuted,
+                    anchorState = activeAnchor,
+                    hostRootLeftPx = hostRootLeftPx,
+                    onVolumeChange = onVolumeChange,
+                    topOffsetDp = topOffsetDp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Unified label + optional subtitle + SpatialUI [Switch] row shared across
+ * Settings modal cards and Effects panel tuning sections.
+ */
+@Composable
+internal fun GlassSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    emphasizedTitle: Boolean = false,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = if (emphasizedTitle) 8.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = if (emphasizedTitle) {
+                    PicoTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                } else {
+                    PicoTheme.typography.bodySmall.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                color = GlassInkPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = if (emphasizedTitle) {
+                        PicoTheme.typography.bodyTiny
+                    } else {
+                        PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp)
+                    },
+                    color = GlassInkSecondary,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 
@@ -980,7 +1260,7 @@ internal fun PanelSectionEyebrow(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.4.sp,
-            ),
+            ).merge(FoliaTabularNumeralStyle),
             color = GlassInkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -988,7 +1268,8 @@ internal fun PanelSectionEyebrow(
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp),
+                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.5.sp)
+                    .merge(FoliaTabularNumeralStyle),
                 color = GlassInkSecondary.copy(alpha = 0.82f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1037,7 +1318,7 @@ internal fun PanelGroupCard(
             .fillMaxWidth()
             .clip(shape)
             .background(fill, shape)
-            .border(0.65.dp, borderColor, shape)
+            .border(if (chrome.isDark) 0.5.dp else 0.65.dp, borderColor, shape)
             .padding(contentPadding),
         verticalArrangement = verticalArrangement,
         content = content,
@@ -1060,7 +1341,7 @@ internal fun PanelSegmentedControl(
     val chrome = LocalFoliaChromePalette.current
     val trackFill = if (useModalTokens) chrome.modalSubtleFill else chrome.chipFill.copy(alpha = 0.72f)
     val activeFill = if (useModalTokens) chrome.modalChipActiveFill else chrome.chipActiveFill
-    val activeBorder = if (chrome.isDark) Color(0x28DCE8F8) else Color(0x287890B0)
+    val activeBorder = if (chrome.isDark) Color(0x14FFFFFF) else Color(0x287890B0)
     Row(
         modifier = modifier
             .fillMaxWidth()

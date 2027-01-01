@@ -8,12 +8,10 @@ import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /**
  * AMLL TTML lyric client (`api.amll.dev` + `Steve-xmh/amll-ttml-db` raw GitHub mirror)
@@ -27,11 +25,11 @@ object AmllLyricClient {
     private const val BACKOFF_429_MS = 180_000L
     private const val USER_AGENT = "FoliaSpatial/0.8 (PICO Space Pro)"
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client = FoliaHttpClients.newClient(
+        connectTimeoutSec = 4L,
+        readTimeoutSec = 6L,
+        callTimeoutSec = 8L,
+    )
 
     private val requestTimestamps = ArrayDeque<Long>()
     private var backoffUntilMs: Long = 0L

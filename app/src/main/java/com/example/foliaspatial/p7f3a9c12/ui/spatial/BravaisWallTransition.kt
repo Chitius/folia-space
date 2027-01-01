@@ -41,6 +41,11 @@ internal const val STAGE_RETURN_IN_MS = WALL_WAVE_IN_MS // 420ms
 internal const val STAGE_RETURN_MAX_DELAY_MS = WALL_WAVE_MAX_DELAY_MS // 340ms
 internal const val STAGE_RETURN_TOTAL_MS = STAGE_RETURN_MAX_DELAY_MS + STAGE_RETURN_IN_MS // 760ms
 
+internal const val COLD_LAUNCH_LIFT_DP = WALL_WAVE_LIFT_DP // 48dp (exact source-switch lift)
+internal const val COLD_LAUNCH_IN_MS = WALL_WAVE_IN_MS // 420ms
+internal const val COLD_LAUNCH_MAX_DELAY_MS = WALL_WAVE_MAX_DELAY_MS // 340ms
+internal const val COLD_LAUNCH_TOTAL_MS = COLD_LAUNCH_MAX_DELAY_MS + COLD_LAUNCH_IN_MS // 760ms
+
 internal enum class BravaisWallTransitionKind {
     NONE,
     FLIP_ENTER_COLLECTION,
@@ -48,6 +53,7 @@ internal enum class BravaisWallTransitionKind {
     FLIP_CATEGORY,
     LIFT_WAVE_SOURCE,
     STAGE_RETURN_LIFT_IN,
+    COLD_LAUNCH_LIFT_IN,
 }
 
 internal data class BravaisTileTransitionEval(
@@ -106,6 +112,24 @@ internal class BravaisWallTransitionController {
         this.radialFlip = radialFlip
         elapsedMsState.floatValue = 0f
         isActiveState.value = true
+    }
+
+    fun beginColdLaunchHold() {
+        begin(
+            kind = BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN,
+            snapshot = null,
+            originScreenPx = Offset.Zero,
+            radialFlip = false,
+        )
+    }
+
+    fun launchColdLaunchWave() {
+        begin(
+            kind = BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN,
+            snapshot = null,
+            originScreenPx = Offset.Zero,
+            radialFlip = false,
+        )
     }
 
     fun finish() {
