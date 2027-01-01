@@ -549,15 +549,21 @@ private fun CompactTopBarSearchPill(
                 .onFocusChanged { isFocused = it.isFocused },
         )
         if (value.isNotEmpty()) {
-            Text(
-                text = "✕",
-                style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp),
-                color = GlassInkSecondary,
+            Box(
                 modifier = Modifier
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .clickable { onValueChange("") }
-                    .padding(horizontal = 3.dp, vertical = 1.dp),
-            )
+                    .background(GlassChipFill, CircleShape)
+                    .spatialHoverEffect()
+                    .clickable { onValueChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "✕",
+                    style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp),
+                    color = GlassInkSecondary,
+                )
+            }
         }
     }
 }
@@ -608,7 +614,6 @@ internal fun QuickSearchHitsStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -617,7 +622,9 @@ internal fun QuickSearchHitsStrip(
             modifier = Modifier
                 .height(48.dp)
                 .liquidGlassBubble(shape = CircleShape)
-                .padding(horizontal = 14.dp),
+                .spatialHoverEffect()
+                .clickable(onClick = onClearSearch)
+                .padding(start = 14.dp, end = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Row(
@@ -632,18 +639,29 @@ internal fun QuickSearchHitsStrip(
                     color = GlassAmberInk,
                     maxLines = 1,
                 )
-                Text(
-                    text = "✕",
-                    style = PicoTheme.typography.labelSmall,
-                    color = GlassInkSecondary,
+                Box(
                     modifier = Modifier
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onClearSearch)
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                )
+                        .background(GlassChipFill, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        style = PicoTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = GlassInkPrimary,
+                    )
+                }
             }
         }
 
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         results.take(18).forEach { track ->
             val isCurrent = track.id == currentTrackId
             Row(
@@ -698,6 +716,7 @@ internal fun QuickSearchHitsStrip(
                     color = GlassInkSecondary,
                 )
             }
+        }
         }
     }
 }

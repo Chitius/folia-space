@@ -130,6 +130,11 @@ internal object ControlBroadcastRouter {
                 }
                 return
             }
+            mode.startsWith("seek_ms_") -> {
+                val ms = mode.removePrefix("seek_ms_").toLongOrNull()
+                if (ms != null && ms >= 0L) repo.seekTo(ms)
+                return
+            }
             mode == "source_kugou" -> {
                 repo.selectSource(MusicSourceType.KUGOU_MUSIC)
                 return

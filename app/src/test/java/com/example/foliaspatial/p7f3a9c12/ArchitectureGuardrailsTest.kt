@@ -8,6 +8,8 @@ import com.example.foliaspatial.p7f3a9c12.model.AudioEqPreset
 import com.example.foliaspatial.p7f3a9c12.model.AudioEqState
 import com.example.foliaspatial.p7f3a9c12.model.CappellaAvatarSource
 import com.example.foliaspatial.p7f3a9c12.model.ChromeThemeMode
+import com.example.foliaspatial.p7f3a9c12.model.ExploreCategory
+import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.FoliaStageSceneMode
 import com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode
 import com.example.foliaspatial.p7f3a9c12.model.FumeTrackingMode
@@ -45,6 +47,7 @@ import com.example.foliaspatial.p7f3a9c12.platform.SpatialNavEvent
 import com.example.foliaspatial.p7f3a9c12.platform.SpatialPopover
 import com.example.foliaspatial.p7f3a9c12.platform.toWireCommand
 import com.example.foliaspatial.p7f3a9c12.player.AudioEqPrefsStore
+import com.example.foliaspatial.p7f3a9c12.player.SpatialPlayerRepository
 import com.example.foliaspatial.p7f3a9c12.player.VisualConfigPrefsStore
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaCookieUtils
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaHashUtils
@@ -481,6 +484,61 @@ class ArchitectureGuardrailsTest {
         val merged = FoliaCookieUtils.mergeCookies("a=1; b=2", mapOf("b" to "9", "c" to "3"))
         assertEquals("9", FoliaCookieUtils.extractCookieValue(merged, "b"))
         assertEquals("3", FoliaCookieUtils.extractCookieValue(merged, "c"))
+    }
+
+    @Test
+    fun clearingSearchDismissesResultsStripAndRestoresPreSearchWall() {
+        val originalTile = PlaylistTile(
+            id = "pl_1",
+            sourceType = MusicSourceType.KUGOU_MUSIC,
+            title = "原推荐歌单",
+            subtitle = "酷狗",
+            coverUrl = null,
+        )
+        val searchTile = PlaylistTile(
+            id = "search_1",
+            sourceType = MusicSourceType.KUGOU_MUSIC,
+            title = "搜索 · ビビデバ",
+            subtitle = "搜索结果",
+            coverUrl = null,
+        )
+        val hit = TrackItem(
+            id = "kg_1",
+            title = "ビビデバ",
+            artist = "星街すいせい",
+            album = "新星目録",
+            durationMs = 165_000L,
+            sourceType = MusicSourceType.KUGOU_MUSIC,
+            sourceRef = "hash1",
+        )
+        val activeSearch = PlayerUiState(
+            currentSource = MusicSourceType.KUGOU_MUSIC,
+            exploreCategory = ExploreCategory.RECOMMEND,
+            searchQuery = "ビビデバ",
+            searchResults = listOf(hit),
+            isSearching = true,
+            exploreTiles = listOf(searchTile),
+        )
+        val snapshot = Triple(MusicSourceType.KUGOU_MUSIC, ExploreCategory.RECOMMEND, listOf(originalTile))
+
+        val (clearedWithSnapshot, reloadWithSnapshot) = SpatialPlayerRepository.computeClearedSearchState(
+            current = activeSearch,
+            snapshot = snapshot,
+            restoredLocalTracks = null,
+        )
+        assertEquals("", clearedWithSnapshot.searchQuery)
+        assertTrue(clearedWithSnapshot.searchResults.isEmpty())
+        assertFalse(clearedWithSnapshot.isSearching)
+        assertEquals(listOf(originalTile), clearedWithSnapshot.exploreTiles)
+        assertFalse("Snapshot hit should restore wall instantly without network reload", reloadWithSnapshot)
+
+        val (clearedWithoutSnapshot, reloadWithoutSnapshot) = SpatialPlayerRepository.computeClearedSearchState(
+            current = activeSearch,
+            snapshot = null,
+            restoredLocalTracks = null,
+        )
+        assertTrue(clearedWithoutSnapshot.searchResults.isEmpty())
+        assertTrue("Missing snapshot on online search clear should request wall reload", reloadWithoutSnapshot)
     }
 }
 

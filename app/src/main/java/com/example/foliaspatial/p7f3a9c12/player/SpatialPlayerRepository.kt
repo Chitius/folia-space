@@ -259,6 +259,7 @@ object SpatialPlayerRepository {
     private var activeLyricSearchJob: Job? = null
     private var activeCoverCacheJob: Job? = null
     private var searchJob: Job? = null
+    private var preSearchExploreSnapshot: Triple<MusicSourceType, ExploreCategory, List<PlaylistTile>>? = null
     private var autoSkipJob: Job? = null
     private var localScanJob: Job? = null
     private var stageConnectJob: Job? = null
@@ -1367,19 +1368,44 @@ object SpatialPlayerRepository {
     // --- Explore Wall & Source Routing ---
 
     fun selectExploreCategory(category: ExploreCategory) {
+        searchJob?.cancel()
+        searchJob = null
+        preSearchExploreSnapshot = null
         val src = _state.value.currentSource
-        _state.update { it.copy(exploreCategory = category, expandedTile = null, expandedTileTracks = emptyList()) }
+        _state.update {
+            it.copy(
+                exploreCategory = category,
+                expandedTile = null,
+                expandedTileTracks = emptyList(),
+                searchQuery = "",
+                searchResults = emptyList(),
+                isSearching = false,
+            )
+        }
         loadExploreWall(src, category)
     }
 
     fun refreshExploreWall() {
+        searchJob?.cancel()
+        searchJob = null
+        preSearchExploreSnapshot = null
         val s = _state.value
+        if (s.searchQuery.isNotEmpty() || s.searchResults.isNotEmpty() || s.isSearching) {
+            _state.update {
+                it.copy(
+                    searchQuery = "",
+                    searchResults = emptyList(),
+                    isSearching = false,
+                )
+            }
+        }
         loadExploreWall(s.currentSource, s.exploreCategory)
     }
 
     fun selectSource(source: MusicSourceType) {
         searchJob?.cancel()
         searchJob = null
+        preSearchExploreSnapshot = null
         val list = when (source) {
             MusicSourceType.NETEASE_CLOUD -> neteaseTracks
             MusicSourceType.QQ_MUSIC -> qqTracks
@@ -2086,12 +2112,69 @@ object SpatialPlayerRepository {
 
     // --- Search ---
 
+    internal fun computeClearedSearchState(
+        current: PlayerUiState,
+        snapshot: Triple<MusicSourceType, ExploreCategory, List<PlaylistTile>>?,
+        restoredLocalTracks: List<TrackItem>?,
+    ): Pair<PlayerUiState, Boolean> {
+        val src = current.currentSource
+        val hadActiveSearch = current.searchResults.isNotEmpty() || current.isSearching
+        val restoredTiles = if (snapshot != null &&
+            snapshot.first == src &&
+            snapshot.second == current.exploreCategory &&
+            snapshot.third.isNotEmpty()
+        ) {
+            snapshot.third
+        } else {
+            null
+        }
+        val next = current.copy(
+            searchQuery = "",
+            searchResults = emptyList(),
+            isSearching = false,
+            tracks = restoredLocalTracks ?: current.tracks,
+            exploreTiles = restoredTiles ?: current.exploreTiles,
+        )
+        val shouldReloadExplore = hadActiveSearch &&
+            restoredTiles == null &&
+            src != MusicSourceType.DEMO_SHOWCASE &&
+            src != MusicSourceType.LOCAL_DEVICE
+        return next to shouldReloadExplore
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        val cur = _state.value
+        val src = cur.currentSource
+        val snapshot = preSearchExploreSnapshot
+        preSearchExploreSnapshot = null
+        val restoredLocalTracks = when (src) {
+            MusicSourceType.DEMO_SHOWCASE -> demoTracks
+            MusicSourceType.LOCAL_DEVICE -> localTracks
+            else -> null
+        }
+        var shouldReloadExplore = false
+        _state.update {
+            val (next, reload) = computeClearedSearchState(it, snapshot, restoredLocalTracks)
+            shouldReloadExplore = reload
+            next
+        }
+        if (shouldReloadExplore) {
+            loadExploreWall(src, cur.exploreCategory)
+        }
+    }
+
     fun updateSearchQuery(query: String) {
+        if (query.isBlank()) {
+            clearSearch()
+            return
+        }
         _state.update { it.copy(searchQuery = query) }
         val src = _state.value.currentSource
         if (src == MusicSourceType.DEMO_SHOWCASE || src == MusicSourceType.LOCAL_DEVICE) {
             val pool = if (src == MusicSourceType.DEMO_SHOWCASE) demoTracks else localTracks
-            val filtered = if (query.isBlank()) pool else pool.filter {
+            val filtered = pool.filter {
                 it.title.contains(query, ignoreCase = true) ||
                     it.artist.contains(query, ignoreCase = true) ||
                     it.album.contains(query, ignoreCase = true)
@@ -2103,10 +2186,21 @@ object SpatialPlayerRepository {
     fun performSearch() {
         searchJob?.cancel()
         searchJob = null
-        val q = _state.value.searchQuery.trim()
-        val capturedSource = _state.value.currentSource
+        val cur = _state.value
+        val q = cur.searchQuery.trim()
+        val capturedSource = cur.currentSource
         val ctx = appContext
-        if (q.isEmpty()) return
+        if (q.isEmpty()) {
+            clearSearch()
+            return
+        }
+        if (cur.searchResults.isEmpty() && cur.exploreTiles.isNotEmpty() &&
+            (preSearchExploreSnapshot == null ||
+                preSearchExploreSnapshot?.first != capturedSource ||
+                preSearchExploreSnapshot?.second != cur.exploreCategory)
+        ) {
+            preSearchExploreSnapshot = Triple(capturedSource, cur.exploreCategory, cur.exploreTiles)
+        }
 
         when (capturedSource) {
             MusicSourceType.QQ_MUSIC -> {
