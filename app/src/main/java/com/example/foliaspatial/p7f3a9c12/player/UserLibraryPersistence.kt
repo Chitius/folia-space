@@ -5,7 +5,6 @@ import com.example.foliaspatial.p7f3a9c12.model.BackupImportSummary
 import com.example.foliaspatial.p7f3a9c12.model.BoundLyricRecord
 import com.example.foliaspatial.p7f3a9c12.model.CustomUserPlaylist
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
-import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.SongNoteRecord
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
@@ -25,7 +24,7 @@ data class QueueSessionSnapshot(
 )
 
 /**
- * Pure-JVM unit-testable local persistence for user favorites, pinned Bravais tiles,
+ * Pure-JVM unit-testable local persistence for user favorites,
  * recent playback history, custom cross-source playlists, per-track lyric timeline offsets,
  * per-track bound custom lyrics, per-track song notes, JSON backup/restore, and last playback queue session.
  */
@@ -42,7 +41,6 @@ class UserLibraryPersistence(
     }
 
     private val likedTracks = mutableListOf<TrackItem>()
-    private val pinnedTiles = mutableListOf<PlaylistTile>()
     private val recentTracks = mutableListOf<TrackItem>()
     private val customPlaylists = mutableListOf<CustomUserPlaylist>()
     private val lyricOffsetsMs = LinkedHashMap<String, Long>()
@@ -86,33 +84,6 @@ class UserLibraryPersistence(
         likedTracks.add(0, sanitizeTrack(track))
         if (likedTracks.size > MAX_LIKED_TRACKS) {
             likedTracks.subList(MAX_LIKED_TRACKS, likedTracks.size).clear()
-        }
-        persistLibraryToDisk()
-        return true
-    }
-
-    @Synchronized
-    fun getPinnedTiles(): List<PlaylistTile> = pinnedTiles.toList()
-
-    @Synchronized
-    fun isTilePinned(tileId: String): Boolean =
-        pinnedTiles.any { it.id == tileId }
-
-    @Synchronized
-    fun togglePinTile(tile: PlaylistTile): Boolean {
-        val existed = pinnedTiles.removeAll { it.id == tile.id }
-        if (existed) {
-            persistLibraryToDisk()
-            return false
-        }
-        val cappedTile = tile.copy(
-            preloadedTracks = tile.preloadedTracks
-                .take(MAX_PINNED_TILE_TRACKS)
-                .map(::sanitizeTrack),
-        )
-        pinnedTiles.add(0, cappedTile)
-        if (pinnedTiles.size > MAX_PINNED_TILES) {
-            pinnedTiles.subList(MAX_PINNED_TILES, pinnedTiles.size).clear()
         }
         persistLibraryToDisk()
         return true
@@ -352,12 +323,6 @@ class UserLibraryPersistence(
         }
         root.put("likedTracks", likedArr)
 
-        val pinnedArr = JSONArray()
-        for (tile in pinnedTiles) {
-            pinnedArr.put(tileToJson(tile))
-        }
-        root.put("pinnedTiles", pinnedArr)
-
         val playlistsArr = JSONArray()
         for (playlist in customPlaylists) {
             playlistsArr.put(customPlaylistToJson(playlist))
@@ -401,7 +366,7 @@ class UserLibraryPersistence(
             require(ver in 1..BACKUP_MAX_SUPPORTED_VERSION) { "不支持的备份文件版本: $ver" }
         }
         val hasKnownSection = root.has("likedTracks") ||
-            root.has("pinnedTiles") ||
+            root.has("pinnedTiles") || // legacy v0.1/v0.2 backup compatibility (ignored on import)
             root.has("customPlaylists") ||
             root.has("lyricOffsetsMs") ||
             root.has("boundLyrics") ||
@@ -412,17 +377,6 @@ class UserLibraryPersistence(
             .distinctBy { it.id }
             .map(::sanitizeTrack)
             .take(MAX_LIKED_TRACKS)
-
-        val incomingPinned = parseTileArray(root.optJSONArray("pinnedTiles"))
-            .distinctBy { it.id }
-            .map { tile ->
-                tile.copy(
-                    preloadedTracks = tile.preloadedTracks
-                        .take(MAX_PINNED_TILE_TRACKS)
-                        .map(::sanitizeTrack),
-                )
-            }
-            .take(MAX_PINNED_TILES)
 
         val incomingPlaylists = parseCustomPlaylistArray(root.optJSONArray("customPlaylists"))
             .distinctBy { it.id }
@@ -439,9 +393,6 @@ class UserLibraryPersistence(
         if (!merge) {
             likedTracks.clear()
             likedTracks.addAll(incomingLikes)
-
-            pinnedTiles.clear()
-            pinnedTiles.addAll(incomingPinned)
 
             customPlaylists.clear()
             customPlaylists.addAll(incomingPlaylists)
@@ -469,14 +420,6 @@ class UserLibraryPersistence(
                 if (likedTracks.size >= MAX_LIKED_TRACKS) break
                 if (existingLikeIds.add(track.id)) {
                     likedTracks.add(track)
-                }
-            }
-
-            val existingPinnedIds = pinnedTiles.mapTo(HashSet()) { it.id }
-            for (tile in incomingPinned) {
-                if (pinnedTiles.size >= MAX_PINNED_TILES) break
-                if (existingPinnedIds.add(tile.id)) {
-                    pinnedTiles.add(tile)
                 }
             }
 
@@ -535,7 +478,6 @@ class UserLibraryPersistence(
 
         BackupImportSummary(
             likedCount = incomingLikes.size,
-            pinnedCount = incomingPinned.size,
             customPlaylistCount = incomingPlaylists.size,
             offsetCount = incomingOffsets.size,
             boundLyricCount = incomingBound.size,
@@ -625,10 +567,6 @@ class UserLibraryPersistence(
             likedTracks.clear()
             likedTracks.addAll(loadedLikes)
 
-            val loadedPinned = parseTileArray(root.optJSONArray("pinnedTiles")).take(MAX_PINNED_TILES)
-            pinnedTiles.clear()
-            pinnedTiles.addAll(loadedPinned)
-
             val loadedRecent = parseTrackArray(root.optJSONArray("recentTracks")).take(MAX_RECENT_TRACKS)
             recentTracks.clear()
             recentTracks.addAll(loadedRecent)
@@ -677,7 +615,6 @@ class UserLibraryPersistence(
 
     private fun persistLibraryToDisk() {
         val likedSnapshot = likedTracks.toList()
-        val pinnedSnapshot = pinnedTiles.toList()
         val recentSnapshot = recentTracks.toList()
         val customPlaylistsSnapshot = customPlaylists.toList()
         val offsetsSnapshot = LinkedHashMap(lyricOffsetsMs)
@@ -691,12 +628,6 @@ class UserLibraryPersistence(
                 likedArr.put(trackToJson(track))
             }
             root.put("likedTracks", likedArr)
-
-            val pinnedArr = JSONArray()
-            for (tile in pinnedSnapshot) {
-                pinnedArr.put(tileToJson(tile))
-            }
-            root.put("pinnedTiles", pinnedArr)
 
             val recentArr = JSONArray()
             for (track in recentSnapshot) {
@@ -795,8 +726,6 @@ class UserLibraryPersistence(
         private const val BACKUP_MAX_SUPPORTED_VERSION = 2
         private const val BACKUP_APP_NAME = "Folia Space"
         private const val MAX_LIKED_TRACKS = 500
-        private const val MAX_PINNED_TILES = 60
-        private const val MAX_PINNED_TILE_TRACKS = 40
         private const val MAX_RECENT_TRACKS = 80
         private const val MAX_CUSTOM_PLAYLISTS = 100
         private const val MAX_CUSTOM_PLAYLIST_TRACKS = 300
@@ -895,51 +824,6 @@ class UserLibraryPersistence(
                 httpHeaders = headers,
                 numericSongId = json.optLong("numericSongId", 0L),
                 mediaMid = json.optNullableString("mediaMid"),
-            )
-        }
-
-        fun tileToJson(tile: PlaylistTile): JSONObject {
-            val obj = JSONObject()
-            obj.put("id", tile.id)
-            obj.put("sourceType", tile.sourceType.name)
-            obj.put("title", tile.title)
-            obj.put("subtitle", tile.subtitle)
-            if (tile.coverUrl != null) obj.put("coverUrl", tile.coverUrl)
-            if (tile.localCoverPath != null) obj.put("localCoverPath", tile.localCoverPath)
-            obj.put("trackCount", tile.trackCount)
-            obj.put("playCount", tile.playCount)
-            obj.put("accentColorHex", tile.accentColorHex)
-            obj.put("isFeaturedFrontLayer", tile.isFeaturedFrontLayer)
-            obj.put("isToplist", tile.isToplist)
-            if (tile.preloadedTracks.isNotEmpty()) {
-                val tracksArr = JSONArray()
-                for (track in tile.preloadedTracks) {
-                    tracksArr.put(trackToJson(track))
-                }
-                obj.put("preloadedTracks", tracksArr)
-            }
-            return obj
-        }
-
-        fun jsonToTile(json: JSONObject): PlaylistTile {
-            val id = json.optNullableString("id").orEmpty()
-            require(id.isNotBlank()) { "PlaylistTile id must not be blank" }
-            val sourceName = json.optNullableString("sourceType").orEmpty()
-            val sourceType = MusicSourceType.entries.firstOrNull { it.name == sourceName }
-                ?: MusicSourceType.LOCAL_DEVICE
-            return PlaylistTile(
-                id = id,
-                sourceType = sourceType,
-                title = json.optNullableString("title").orEmpty(),
-                subtitle = json.optNullableString("subtitle").orEmpty(),
-                coverUrl = json.optNullableString("coverUrl"),
-                localCoverPath = json.optNullableString("localCoverPath"),
-                trackCount = json.optInt("trackCount", 0),
-                playCount = json.optLong("playCount", 0L),
-                accentColorHex = json.optLong("accentColorHex", 0xFF70D6FF),
-                isFeaturedFrontLayer = json.optBoolean("isFeaturedFrontLayer", false),
-                isToplist = json.optBoolean("isToplist", false),
-                preloadedTracks = parseTrackArray(json.optJSONArray("preloadedTracks")),
             )
         }
 
@@ -1058,16 +942,6 @@ class UserLibraryPersistence(
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 runCatching { jsonToTrack(obj) }.getOrNull()?.let(out::add)
-            }
-            return out
-        }
-
-        private fun parseTileArray(arr: JSONArray?): List<PlaylistTile> {
-            if (arr == null) return emptyList()
-            val out = ArrayList<PlaylistTile>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                runCatching { jsonToTile(obj) }.getOrNull()?.let(out::add)
             }
             return out
         }

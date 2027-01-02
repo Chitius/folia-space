@@ -66,14 +66,14 @@ import com.example.foliaspatial.p7f3a9c12.model.SourceTier
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
 import com.example.foliaspatial.p7f3a9c12.player.SpatialPlayerRepository
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaSourcePluginRegistry
-import com.example.foliaspatial.p7f3a9c12.ui.components.AiSparkleGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.FloatingLyricsGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.GitHubMarkGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.PlaybackOrderGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.QueueListGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsGearGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.StyleListMenuGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.ThemeSunMoonGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsAboutInfoTabGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsAiThemeTabGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsModMarketTabGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsMusicSourcesTabGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsSelfHostScriptTabGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsVisualsPlaybackTabGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.VolumeSpeakerGlyph
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Slider
@@ -230,12 +230,12 @@ internal fun HomeSettingsSpatialModal(
                     ) {
                         val iconTint = if (sel) GlassCyanInk else GlassInkSecondary
                         when (tabId) {
-                            0 -> QueueListGlyph(tint = iconTint, size = 14.dp)
-                            5 -> StyleListMenuGlyph(tint = iconTint, size = 14.dp)
-                            1 -> ThemeSunMoonGlyph(isDark = chrome.isDark, tint = iconTint, size = 14.dp)
-                            2 -> AiSparkleGlyph(tint = iconTint, size = 14.dp)
-                            3 -> FloatingLyricsGlyph(tint = iconTint, size = 14.dp)
-                            else -> SettingsGearGlyph(tint = iconTint, size = 14.dp)
+                            0 -> SettingsMusicSourcesTabGlyph(tint = iconTint, size = 15.dp)
+                            5 -> SettingsModMarketTabGlyph(tint = iconTint, size = 15.dp)
+                            1 -> SettingsVisualsPlaybackTabGlyph(tint = iconTint, size = 15.dp)
+                            2 -> SettingsAiThemeTabGlyph(tint = iconTint, size = 15.dp)
+                            3 -> SettingsSelfHostScriptTabGlyph(tint = iconTint, size = 15.dp)
+                            else -> SettingsAboutInfoTabGlyph(tint = iconTint, size = 15.dp)
                         }
                         Text(
                             text = label,
@@ -253,7 +253,7 @@ internal fun HomeSettingsSpatialModal(
 
             // Quiet version caption at sidebar footer
             Text(
-                text = "V0.2.0 · AGPL-3.0",
+                text = "V0.2.1 · AGPL-3.0",
                 style = PicoTheme.typography.bodyTiny.copy(fontSize = 10.sp)
                     .merge(FoliaTabularNumeralStyle),
                 color = GlassInkSecondary.copy(alpha = 0.72f),
@@ -2161,7 +2161,7 @@ private fun SettingsAboutAndCreditsTab() {
                         color = GlassInkPrimary,
                     )
                     Text(
-                        text = "V0.2.0",
+                        text = "V0.2.1",
                         style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.SemiBold)
                             .merge(FoliaTabularNumeralStyle),
                         color = GlassCyanInk,
@@ -2196,24 +2196,24 @@ private fun SettingsAboutAndCreditsTab() {
         }
     }
 
-    // 2. Concise upstream credits
+    // 2. Concise, balanced upstream credits
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        PanelSectionEyebrow(text = "致谢")
+        PanelSectionEyebrow(text = "上游项目与致谢")
         PanelGroupCard(useModalTokens = true, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-                text = "上游项目：Folia (folia-major) · @chthollyphile",
-                style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                text = "Folia (folia-major)",
+                style = PicoTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                 color = GlassInkPrimary,
             )
             Text(
-                text = "https://github.com/chthollyphile/folia-major",
-                style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.Medium),
-                color = GlassCyanInk,
-            )
-            Text(
-                text = "感谢 @chthollyphile 与上游社区贡献者的设计与开源工作。",
+                text = "本项目基于桌面端开源项目 Folia 进行空间适配，感谢发起人 @chthollyphile 及全体上游社区贡献者的开源工作。",
                 style = PicoTheme.typography.bodyTiny,
                 color = GlassInkSecondary,
+            )
+            Text(
+                text = "github.com/chthollyphile/folia-major",
+                style = PicoTheme.typography.bodyTiny.copy(fontWeight = FontWeight.Medium),
+                color = GlassCyanInk,
             )
         }
     }

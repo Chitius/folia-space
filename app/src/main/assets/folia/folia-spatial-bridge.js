@@ -33,6 +33,7 @@
   }
 
   window.__foliaModPerfDpr = null;
+  window.__foliumModExecDepth = 0;
 
   try {
     var nativeFallbackDpr = Number(window.devicePixelRatio) || 1.0;
@@ -47,7 +48,7 @@
       configurable: false,
       enumerable: true,
       get: function () {
-        if (activeModVisualizerId && window.__foliaModPerfDpr !== null) {
+        if ((activeModVisualizerId || window.__foliumModExecDepth > 0) && window.__foliaModPerfDpr !== null) {
           var modDpr = Number(window.__foliaModPerfDpr);
           if (isFinite(modDpr) && modDpr >= 0.5 && modDpr <= 2.5) {
             return isEmuRuntime ? Math.min(realDpr, modDpr) : modDpr;

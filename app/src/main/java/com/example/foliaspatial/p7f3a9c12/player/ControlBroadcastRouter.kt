@@ -31,6 +31,8 @@ import com.example.foliaspatial.p7f3a9c12.model.NomandEffectMode
 import com.example.foliaspatial.p7f3a9c12.model.OnlineAudioQuality
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
 import com.example.foliaspatial.p7f3a9c12.model.SourceRunState
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchDockSide
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchKind
 import com.example.foliaspatial.p7f3a9c12.model.StudioSurfaceMode
 import com.example.foliaspatial.p7f3a9c12.model.TemperaColorMode
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
@@ -77,6 +79,18 @@ internal object ControlBroadcastRouter {
         val extraSeekSec = intent?.getIntExtra("seek_sec", -1) ?: -1
         if (!extraPlayQuery.isNullOrBlank()) {
             repo.playRealTrackByQuery(extraPlayQuery, seekSec = extraSeekSec)
+            return
+        }
+
+        val extraSearchQuery = intent?.getStringExtra("search_query")?.trim()
+        if (!extraSearchQuery.isNullOrBlank()) {
+            repo.openSearchPanel(initialQuery = extraSearchQuery, autoSubmit = true)
+            return
+        }
+
+        val extraArtistName = intent?.getStringExtra("artist_name")?.trim()
+        if (!extraArtistName.isNullOrBlank()) {
+            repo.openArtistHotSongs(artistName = extraArtistName)
             return
         }
 
@@ -191,10 +205,6 @@ internal object ControlBroadcastRouter {
                 repo.selectExploreCategory(ExploreCategory.LIKED)
                 return
             }
-            mode == "cat_pinned" -> {
-                repo.selectExploreCategory(ExploreCategory.PINNED)
-                return
-            }
             mode == "cat_recent" -> {
                 repo.selectExploreCategory(ExploreCategory.RECENT)
                 return
@@ -248,10 +258,6 @@ internal object ControlBroadcastRouter {
             }
             mode == "like_current" -> {
                 repo.toggleLikeCurrentTrack()
-                return
-            }
-            mode == "pin_expanded" -> {
-                repo.state.value.expandedTile?.let { repo.pinTileToDesk(it) }
                 return
             }
             mode == "queue_clear" -> {
@@ -821,6 +827,70 @@ internal object ControlBroadcastRouter {
             }
             mode == "chrome_hide" -> LaunchModeBus.setChromeForceHidden(true)
             mode == "chrome_show" -> LaunchModeBus.setChromeForceHidden(false)
+            mode == "search_panel_open" -> {
+                repo.openSearchPanel(autoSubmit = false)
+                return
+            }
+            mode == "search_panel_close" -> {
+                repo.closeSearchPanel()
+                return
+            }
+            mode == "search_panel_dock_left" -> {
+                repo.setSearchPanelDockSide(SpatialSearchDockSide.LEFT)
+                return
+            }
+            mode == "search_panel_dock_right" -> {
+                repo.setSearchPanelDockSide(SpatialSearchDockSide.RIGHT)
+                return
+            }
+            mode == "search_panel_kind_song" -> {
+                repo.selectSearchPanelKind(SpatialSearchKind.SONG)
+                return
+            }
+            mode == "search_panel_kind_album" -> {
+                repo.selectSearchPanelKind(SpatialSearchKind.ALBUM)
+                return
+            }
+            mode == "search_panel_kind_playlist" -> {
+                repo.selectSearchPanelKind(SpatialSearchKind.PLAYLIST)
+                return
+            }
+            mode.startsWith("search_panel_query:") -> {
+                val q = intent.getStringExtra("mode")?.trim()?.substringAfter(":")?.trim().orEmpty()
+                repo.openSearchPanel(initialQuery = q, autoSubmit = q.isNotBlank())
+                return
+            }
+            mode == "artist_open_current" -> {
+                repo.openArtistHotSongs()
+                return
+            }
+            mode.startsWith("artist_open:") -> {
+                val name = intent.getStringExtra("mode")?.trim()?.substringAfter(":")?.trim().orEmpty()
+                repo.openArtistHotSongs(artistName = name.ifBlank { null })
+                return
+            }
+            mode == "artist_close" -> {
+                repo.closeArtistProfile()
+                return
+            }
+            mode == "artist_all_songs_toggle" -> {
+                repo.toggleArtistAllSongs()
+                return
+            }
+            mode == "open_first_artist_album" -> {
+                val firstAlbum = repo.state.value.activeArtistProfile?.albums?.firstOrNull {
+                    it.trackCount > 1 || it.preloadedTracks.size > 1
+                } ?: repo.state.value.activeArtistProfile?.albums?.firstOrNull()
+                if (firstAlbum != null) {
+                    repo.openPlaylistTile(firstAlbum)
+                }
+                return
+            }
+            mode.startsWith("artist_filter:") -> {
+                val q = intent.getStringExtra("mode")?.trim()?.substringAfter(":")?.trim().orEmpty()
+                repo.updateArtistAlbumFilter(q)
+                return
+            }
             mode == "restore_main" || mode == "close_windows" -> {
                 if (LaunchModeBus.isCompanionMounted.value) {
                     onLaunchMode("restore_main")

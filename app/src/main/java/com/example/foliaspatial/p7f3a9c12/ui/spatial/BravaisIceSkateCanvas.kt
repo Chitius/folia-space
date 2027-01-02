@@ -141,10 +141,10 @@ internal data class BravaisIceSkateItem(
     val coverUrl: String?,
     val accentColorHex: Long,
     val badgeText: String,
-    val isPinned: Boolean,
     val isCurrentTrack: Boolean,
     val onClick: () -> Unit,
     val hasNote: Boolean = false,
+    val useAlbumShard: Boolean = false,
     val normalizedCoverUrl: String? = SpatialCoverCache.normalizeUrl(coverUrl),
 )
 
@@ -586,6 +586,9 @@ internal class BravaisFastTileTable(
     val bakeTierScale: Float = 1f,
     val shapeCount: Int = IceSkateShapes.size,
     val isDaylight: Boolean = false,
+    val artistWallTintArgb: Int = 0,
+    val albumShardBlockArgb: Int = 0,
+    val albumShardAccentArgb: Int = 0,
 ) {
     private val totalSlots = (itemCount * shapeCount).coerceAtLeast(1)
     private val bitmaps = AtomicReferenceArray<ImageBitmap?>(totalSlots)
@@ -652,8 +655,11 @@ internal class BravaisFastTileTable(
             accentColorHex = item.accentColorHex,
             normalizedCoverUrl = SpatialCoverCache.normalizeUrl(item.coverUrl),
             isCurrentTrack = item.isCurrentTrack,
-            isPinned = item.isPinned,
             isDaylight = isDaylight,
+            artistWallTintArgb = artistWallTintArgb,
+            albumShardBlockArgb = albumShardBlockArgb,
+            albumShardAccentArgb = albumShardAccentArgb,
+            useAlbumShard = item.useAlbumShard,
         )
         val cacheKey = buildTileBakeCacheKey(spec)
         val syncHit = BravaisTileTextureCache.getMemory(cacheKey)
@@ -913,6 +919,7 @@ internal fun BravaisIceSkateWall(
     safeTopDpState: State<Float>? = null,
     renderExpandedCardInSeparate3dLayer: Boolean = false,
     backdropEntranceProgressState: State<Float>? = null,
+    albumMosaicCover: ImageBitmap? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1222,6 +1229,7 @@ internal fun BravaisIceSkateWall(
                                     onBaked = { bakeVersionState.intValue += 1 },
                                     finiteWallPlan = finiteWallPlan,
                                     transitionPass = inPass,
+                                    albumMosaicCover = albumMosaicCover,
                                 )
                             }
                         } else {
@@ -1258,6 +1266,7 @@ internal fun BravaisIceSkateWall(
                                     reflowNowMs = reflowNowMs,
                                     reflowRect4 = reflowRect4,
                                     renderExpandedCardInSeparate3dLayer = renderExpandedCardInSeparate3dLayer,
+                                    albumMosaicCover = albumMosaicCover,
                                 )
                             }
                         }
@@ -1474,7 +1483,6 @@ private fun DrawScope.drawLiveReflowCoverTile(
         expandedFactor = expandedFactor,
         isHero = liveIsHero,
         isCurrentTrack = item.isCurrentTrack,
-        isPinned = item.isPinned,
         isDaylight = isDaylight,
         tileAlpha = tileAlpha,
         layoutCache = LiveReflowTextLayoutCache,
@@ -1493,15 +1501,10 @@ private fun DrawScope.drawLiveReflowCoverTile(
     }
 
     if (drawStandardBorder) {
-        val strokeW = (when {
-            item.isCurrentTrack -> 2f
-            item.isPinned -> 1.5f
-            else -> 0.6f
-        }) * densityPx
+        val strokeW = (if (item.isCurrentTrack) 2f else 0.6f) * densityPx
         val halfStroke = strokeW * 0.5f
         val borderColor = when {
             item.isCurrentTrack -> if (isDaylight) Color(0xFFE8A220) else Color(0xFFF5B841)
-            item.isPinned -> if (isDaylight) Color(0xDCE8A220) else Color(0xE0F5B841)
             isDaylight -> Color(0x22181A20)
             else -> Color(0x24FFFFFF)
         }
@@ -1512,6 +1515,143 @@ private fun DrawScope.drawLiveReflowCoverTile(
             style = Stroke(width = strokeW),
         )
     }
+}
+
+private val AlbumMosaicBottomShadeDark = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color.Transparent,
+        0.55f to Color.Transparent,
+        0.74f to Color(0x1F000000),
+        1.00f to Color(0x66000000),
+    ),
+    startY = 0f,
+    endY = 100f,
+)
+
+private val AlbumMosaicBottomShadeLight = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color.Transparent,
+        0.55f to Color.Transparent,
+        0.74f to Color(0x24FFFFFF),
+        1.00f to Color(0x78FFFFFF),
+    ),
+    startY = 0f,
+    endY = 100f,
+)
+
+/**
+ * Renders one Mondrian slice of the giant `12×8` block-spanning continuous album cover mosaic
+ * (`bravaisAlbumWall.ts` + `bravaisAlbumPoster.css:383-425`) at 90 Hz with zero per-frame allocations.
+ */
+private fun DrawScope.drawAlbumMosaicTile(
+    mosaicCover: ImageBitmap,
+    item: BravaisIceSkateItem,
+    shape: IceSkateShapeSpec,
+    cellX: Float,
+    cellY: Float,
+    cellCols: Float,
+    cellRows: Float,
+    drawLeft: Float,
+    drawTop: Float,
+    drawW: Float,
+    drawH: Float,
+    tileAlpha: Float,
+    isDaylight: Boolean,
+    applyRestingTint: Boolean,
+    densityPx: Float,
+    tileScale: Float,
+    fontScale: Float,
+) {
+    val safeW = drawW.coerceAtLeast(1f)
+    val safeH = drawH.coerceAtLeast(1f)
+    val crop = computeAlbumMosaicNormalizedCrop(
+        cellX = cellX,
+        cellY = cellY,
+        cellCols = cellCols,
+        cellRows = cellRows,
+    )
+    val sqSide = kotlin.math.min(mosaicCover.width, mosaicCover.height).coerceAtLeast(1)
+    val baseX = (mosaicCover.width - sqSide) / 2
+    val baseY = (mosaicCover.height - sqSide) / 2
+    val sx0 = (baseX + (crop.u0 * sqSide).roundToInt()).coerceIn(0, mosaicCover.width - 1)
+    val sy0 = (baseY + (crop.v0 * sqSide).roundToInt()).coerceIn(0, mosaicCover.height - 1)
+    val sx1 = (baseX + (crop.u1 * sqSide).roundToInt()).coerceIn(sx0 + 1, mosaicCover.width)
+    val sy1 = (baseY + (crop.v1 * sqSide).roundToInt()).coerceIn(sy0 + 1, mosaicCover.height)
+
+    drawImage(
+        image = mosaicCover,
+        srcOffset = IntOffset(sx0, sy0),
+        srcSize = IntSize((sx1 - sx0).coerceAtLeast(1), (sy1 - sy0).coerceAtLeast(1)),
+        dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+        dstSize = IntSize(safeW.roundToInt().coerceAtLeast(1), safeH.roundToInt().coerceAtLeast(1)),
+        alpha = tileAlpha,
+    )
+
+    // Lighter upstream mosaic bottom shade (`transparent 55% -> 12% @ 74% -> 40% @ 100%`)
+    withTransform({
+        translate(left = drawLeft, top = drawTop)
+        scale(scaleX = safeW / 100f, scaleY = safeH / 100f, pivot = Offset.Zero)
+    }) {
+        drawRect(
+            brush = if (isDaylight) AlbumMosaicBottomShadeLight else AlbumMosaicBottomShadeDark,
+            topLeft = Offset.Zero,
+            size = Size(100f, 100f),
+            alpha = tileAlpha,
+        )
+    }
+
+    val effDensity = densityPx * tileScale
+    val effScaledDensity = densityPx * fontScale * tileScale
+    val nc = drawContext.canvas.nativeCanvas
+    val savedText = nc.save()
+    nc.clipRect(drawLeft, drawTop, drawLeft + safeW, drawTop + safeH)
+    nc.translate(drawLeft, drawTop)
+    drawBravaisTileTypography(
+        canvas = nc,
+        tileW = safeW,
+        tileH = safeH,
+        effDensity = effDensity,
+        effScaledDensity = effScaledDensity,
+        title = item.title,
+        subtitle = item.subtitle,
+        badgeText = item.badgeText,
+        textPaddingDp = shape.textPaddingDp,
+        titleSp = shape.titleSp,
+        subtitleSp = shape.subtitleSp,
+        badgeSp = resolveBravaisBadgeSp(shape.cols, shape.rows),
+        subtitleAlpha = if (shape.showSubtitle) 1f else 0f,
+        expandedFactor = 0f,
+        isHero = shape.isHero,
+        isCurrentTrack = item.isCurrentTrack,
+        isDaylight = isDaylight,
+        tileAlpha = tileAlpha,
+        layoutCache = LiveReflowTextLayoutCache,
+    )
+    nc.restoreToCount(savedText)
+
+    if (applyRestingTint) {
+        val tintColor = if (isDaylight) BravaisDaylightTileMistColor else BravaisRestTileDimColor
+        val tintBaseAlpha = if (isDaylight) BRAVAIS_DAYLIGHT_TILE_MIST_ALPHA else BRAVAIS_REST_TILE_DIM_ALPHA
+        drawRect(
+            color = tintColor.copy(alpha = tintBaseAlpha * 0.72f * tileAlpha),
+            topLeft = Offset(drawLeft, drawTop),
+            size = Size(safeW, safeH),
+        )
+    }
+
+    val strokeW = (if (item.isCurrentTrack) 2f else 0.6f) * densityPx
+    val halfStroke = strokeW * 0.5f
+    val borderColor = when {
+        item.isCurrentTrack -> if (isDaylight) Color(0xFFE8A220) else Color(0xFFF5B841)
+        isDaylight -> Color(0x22181A20)
+        else -> Color(0x22FFFFFF)
+    }
+    drawRect(
+        color = borderColor.copy(alpha = borderColor.alpha * tileAlpha),
+        topLeft = Offset(drawLeft + halfStroke, drawTop + halfStroke),
+        size = Size((safeW - strokeW).coerceAtLeast(1f), (safeH - strokeW).coerceAtLeast(1f)),
+        style = Stroke(width = strokeW),
+    )
 }
 
 private fun DrawScope.drawVisibleSliceTiles(
@@ -1543,6 +1683,7 @@ private fun DrawScope.drawVisibleSliceTiles(
     reflowNowMs: Long = 0L,
     reflowRect4: FloatArray? = null,
     renderExpandedCardInSeparate3dLayer: Boolean = false,
+    albumMosaicCover: ImageBitmap? = null,
 ) {
     val itemCount = displayItems.size
     val allowReflow = transitionPass == null && reflowController != null && reflowController.hasAnyReflowBlock() && reflowRect4 != null
@@ -1588,14 +1729,22 @@ private fun DrawScope.drawVisibleSliceTiles(
                 var reflowTargetShapeIdx = -1
                 var isReflowSizeChanging = false
                 var reflowProg = 0f
+                var liveCellX = slot.x.toFloat()
+                var liveCellY = slot.y.toFloat()
+                var liveCellCols = slot.cols.toFloat()
+                var liveCellRows = slot.rows.toFloat()
 
                 if (reflowCh != null && reflowRect4 != null) {
                     reflowProg = reflowCh.progress(reflowNowMs)
                     reflowCh.sampleSlotCellRect(slotIndex, reflowNowMs, reflowRect4)
-                    innerLeft = blockScreenX + reflowRect4[0] * cellPitchPx + marginPx
-                    innerTop = blockScreenY + reflowRect4[1] * cellPitchPx + marginPx
-                    innerW = (reflowRect4[2] * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
-                    innerH = (reflowRect4[3] * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
+                    liveCellX = reflowRect4[0]
+                    liveCellY = reflowRect4[1]
+                    liveCellCols = reflowRect4[2]
+                    liveCellRows = reflowRect4[3]
+                    innerLeft = blockScreenX + liveCellX * cellPitchPx + marginPx
+                    innerTop = blockScreenY + liveCellY * cellPitchPx + marginPx
+                    innerW = (liveCellCols * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
+                    innerH = (liveCellRows * cellPitchPx - marginPx * 2f).coerceAtLeast(1f)
                     val isPrimaryMagneticHero = reflowCh === reflowController?.primary &&
                         ((reflowCh.targetExpandedSlot == slotIndex) ||
                             (renderExpandedCardInSeparate3dLayer && reflowCh.targetExpandedSlot < 0 && reflowCh.lastExpandedSlot == slotIndex))
@@ -1772,7 +1921,29 @@ private fun DrawScope.drawVisibleSliceTiles(
                 } else {
                     val item = displayItems[itemIdx]
                     val applyRestingTint = posterTintEnabled && !item.isCurrentTrack
-                    if (reflowCh != null && isReflowSizeChanging) {
+                    if (albumMosaicCover != null && albumMosaicCover.width > 0 && albumMosaicCover.height > 0) {
+                        // Upstream `.has-album-wall` MOSAIC mode: every 12×8 Bravais block spans ONE giant
+                        // continuous album cover artwork with lighter bottom shade so seams stay luminous!
+                        drawAlbumMosaicTile(
+                            mosaicCover = albumMosaicCover,
+                            item = item,
+                            shape = shape,
+                            cellX = liveCellX,
+                            cellY = liveCellY,
+                            cellCols = liveCellCols,
+                            cellRows = liveCellRows,
+                            drawLeft = drawLeft,
+                            drawTop = drawTop,
+                            drawW = drawW,
+                            drawH = drawH,
+                            tileAlpha = tileAlpha,
+                            isDaylight = isDaylight,
+                            applyRestingTint = applyRestingTint,
+                            densityPx = densityPx,
+                            tileScale = tileScale,
+                            fontScale = fontScale,
+                        )
+                    } else if (reflowCh != null && isReflowSizeChanging) {
                         // Zero aspect-ratio stretch & zero gray placeholder flash during/after reflow:
                         // - In flight (< 0.96): draw live object-fit: cover + bottom scrim + resting tint.
                         // - Settled (>= 0.96): draw pre-baked target bitmap at alpha = 1f (bypassing getRevealAlpha);

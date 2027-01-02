@@ -77,7 +77,6 @@ private fun ExploreCategory.shortTabLabel(): String = when (this) {
     ExploreCategory.TOPLIST -> "榜单"
     ExploreCategory.DAILY_30 -> "每日"
     ExploreCategory.LIKED -> "喜欢"
-    ExploreCategory.PINNED -> "已钉"
     ExploreCategory.RECENT -> "最近"
     ExploreCategory.MY_PLAYLISTS -> "我的"
     ExploreCategory.PERSONAL_FM -> "漫游"
@@ -173,6 +172,8 @@ internal fun FloatingBravaisTopBar(
     onToggleFade: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onOpenSearchPanel: () -> Unit = onSearchSubmit,
+    searchPanelOpen: Boolean = false,
     onOpenWebLogin: () -> Unit,
     onRefreshExplore: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -265,7 +266,7 @@ internal fun FloatingBravaisTopBar(
                     .background(GlassDivider),
             )
 
-            // Center: Category tabs (推荐 / 榜单 / 每日 / 喜欢 / 已钉 / 最近 / 我的 / 漫游).
+            // Center: Category tabs (推荐 / 榜单 / 每日 / 喜欢 / 最近 / 我的 / 漫游).
             Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
@@ -326,6 +327,8 @@ internal fun FloatingBravaisTopBar(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
                     onSearchSubmit = onSearchSubmit,
+                    onOpenSearchPanel = onOpenSearchPanel,
+                    panelOpen = searchPanelOpen,
                     modifier = Modifier.width(124.dp),
                 )
 
@@ -511,6 +514,8 @@ private fun CompactTopBarSearchPill(
     value: String,
     onValueChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onOpenSearchPanel: () -> Unit = onSearchSubmit,
+    panelOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -519,20 +524,29 @@ private fun CompactTopBarSearchPill(
         modifier = modifier
             .height(34.dp)
             .clip(CircleShape)
-            .background(if (isFocused) GlassChipActiveFill else GlassInputBg)
+            .background(if (isFocused || panelOpen) GlassCyanFill else GlassInputBg)
             .border(
-                width = if (isFocused) 0.85.dp else 0.dp,
-                color = if (isFocused) GlassCyanBorder else Color.Transparent,
+                width = if (isFocused || panelOpen) 0.85.dp else 0.dp,
+                color = if (isFocused || panelOpen) GlassCyanBorder else Color.Transparent,
                 shape = CircleShape,
             )
             .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SearchMagnifierGlyph(
-            tint = if (isFocused) GlassCyanInk else GlassInkSecondary,
-            size = 13.5.dp,
-        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .spatialHoverEffect()
+                .clickable(onClick = onOpenSearchPanel),
+            contentAlignment = Alignment.Center,
+        ) {
+            SearchMagnifierGlyph(
+                tint = if (isFocused || panelOpen) GlassCyanInk else GlassInkSecondary,
+                size = 13.5.dp,
+            )
+        }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,

@@ -571,13 +571,11 @@ internal fun BravaisExpandedCardQuickActionsOverlay(
     expandedTrack: TrackItem?,
     expandedPlaylistTile: PlaylistTile?,
     isTrackLiked: Boolean,
-    isTilePinned: Boolean,
     onHoverQuickActions: (Boolean) -> Unit,
     onAppendTrackToQueue: (TrackItem) -> Unit,
     onToggleLikeTrack: (TrackItem) -> Unit,
     onPlayPlaylistTile: (PlaylistTile) -> Unit,
     onAppendPlaylistTileToQueue: (PlaylistTile) -> Unit,
-    onPinPlaylistTile: (PlaylistTile) -> Unit,
 ) {
     val density = LocalDensity.current
     val revealAnim = remember(target.blockCol, target.blockRow, target.slotIndex, target.expandedSinceMs) {
@@ -618,19 +616,21 @@ internal fun BravaisExpandedCardQuickActionsOverlay(
     val glassBorder = if (isDaylight) Color(0xD9FFFFFF) else Color(0x1CFFFFFF)
     val iconInk = if (isDaylight) Color(0xFF162840) else Color(0xFFF7F4EE)
     val likedRed = Color(0xFFEF4444)
-    val pinnedGold = if (isDaylight) Color(0xFFB45309) else BravaisWarmGold
 
     val isSongMode = expandedTrack != null
     val hasPreloadedPlaylistTracks = expandedPlaylistTile != null && expandedPlaylistTile.preloadedTracks.isNotEmpty()
+    val showSecondButton = isSongMode || hasPreloadedPlaylistTracks
     val firstTooltip = if (isSongMode) "加入队列" else "播放"
-    val secondTooltip = when {
-        isSongMode -> if (isTrackLiked) "取消喜欢" else "喜欢"
-        hasPreloadedPlaylistTracks -> "加入队列"
-        else -> if (isTilePinned) "取消钉选" else "钉在桌面"
+    val secondTooltip = if (isSongMode) {
+        if (isTrackLiked) "取消喜欢" else "喜欢"
+    } else {
+        "加入队列"
     }
 
     val densityPx = density.density
-    val buttonsWidthPx = with(density) { (36.dp + 8.dp + 36.dp).toPx() }
+    val buttonsWidthPx = with(density) {
+        if (showSecondButton) (36.dp + 8.dp + 36.dp).toPx() else 36.dp.toPx()
+    }
     val buttonsHeightPx = with(density) { 36.dp.toPx() }
     val insetPx = with(density) { 12.dp.toPx() }
     val maxRisePx = with(density) { WALL_REFLOW_CONTROLS_RISE_DP.dp.toPx() }
@@ -877,43 +877,36 @@ internal fun BravaisExpandedCardQuickActionsOverlay(
                 }
             }
 
-            // Button 2: Song -> `♡ / ♥ 喜欢` | Playlist -> `+ 加入队列` (preloaded) or `★ / ☆ 钉在桌面`
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(glassFill, CircleShape)
-                    .border(if (isDaylight) 0.85.dp else 0.55.dp, glassBorder, CircleShape)
-                    .spatialHoverEffectGroup(
-                        secondHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
-                    )
-                    .spatialHoverEffect()
-                    .clickable(enabled = buttonsInteractive) {
-                        when {
-                            expandedTrack != null -> onToggleLikeTrack(expandedTrack)
-                            expandedPlaylistTile != null && hasPreloadedPlaylistTracks ->
-                                onAppendPlaylistTileToQueue(expandedPlaylistTile)
-                            expandedPlaylistTile != null -> onPinPlaylistTile(expandedPlaylistTile)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    isSongMode -> HeartGlyph(
-                        filled = isTrackLiked,
-                        tint = if (isTrackLiked) likedRed else iconInk,
-                        size = 15.dp,
-                    )
-                    hasPreloadedPlaylistTracks -> QueuePlusGlyph(tint = iconInk, size = 15.dp)
-                    else -> Text(
-                        text = if (isTilePinned) "★" else "☆",
-                        style = PicoTheme.typography.labelMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = if (isTilePinned) pinnedGold else iconInk,
-                        maxLines = 1,
-                    )
+            // Button 2: Song -> `♡ / ♥ 喜欢` | Preloaded Playlist -> `+ 加入队列`
+            if (showSecondButton) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(glassFill, CircleShape)
+                        .border(if (isDaylight) 0.85.dp else 0.55.dp, glassBorder, CircleShape)
+                        .spatialHoverEffectGroup(
+                            secondHoverGroup.behavior(SpatialHoverEffectGroup.Behavior.TriggerAndResponder),
+                        )
+                        .spatialHoverEffect()
+                        .clickable(enabled = buttonsInteractive) {
+                            when {
+                                expandedTrack != null -> onToggleLikeTrack(expandedTrack)
+                                expandedPlaylistTile != null && hasPreloadedPlaylistTracks ->
+                                    onAppendPlaylistTileToQueue(expandedPlaylistTile)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSongMode) {
+                        HeartGlyph(
+                            filled = isTrackLiked,
+                            tint = if (isTrackLiked) likedRed else iconInk,
+                            size = 15.dp,
+                        )
+                    } else {
+                        QueuePlusGlyph(tint = iconInk, size = 15.dp)
+                    }
                 }
             }
         }
@@ -928,15 +921,17 @@ internal fun BravaisExpandedCardQuickActionsOverlay(
                 topOffsetDp = 42.dp,
                 zOffsetDp = 2.dp,
             )
-            SpatialDwellTooltipPill(
-                label = secondTooltip,
-                group = secondHoverGroup,
-                anchorCenterXPx = secondCenterXPx,
-                dwellMillis = 360,
-                placementBelow = true,
-                topOffsetDp = 42.dp,
-                zOffsetDp = 2.dp,
-            )
+            if (showSecondButton) {
+                SpatialDwellTooltipPill(
+                    label = secondTooltip,
+                    group = secondHoverGroup,
+                    anchorCenterXPx = secondCenterXPx,
+                    dwellMillis = 360,
+                    placementBelow = true,
+                    topOffsetDp = 42.dp,
+                    zOffsetDp = 2.dp,
+                )
+            }
         }
     }
 }

@@ -837,12 +837,10 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
 
             // Plane 1 (`z = plane0BaseZ + plane1Sep`): Out-of-frame XR stereo midground focal layer.
             // Full-field canvas styles (`浮名/商籁`) clip Plane 1 decor cleanly to shaped canvases
-            // (`心形 / 圆形`) while `绘光` soft radial bokeh stays unclipped (with tightened spread)
-            // and discrete styles (`莫奈/时计/回环/群唱`) remain unclipped for authentic XR breakout!
+            // (`心形 / 圆形`) while discrete styles (`莫奈/时计/回环/群唱`) remain unclipped for authentic XR breakout!
             val plane1Visible = stageVisible && isSpatialSplitEffective && !hasActiveModViz
             val clipPlane1ToShape = activeStageScene.isShapedMask &&
-                state.visualConfig.visualizerMode.clipsToShapedCanvasInStereo &&
-                state.visualConfig.visualizerMode != FoliaVisualizerMode.LUMIERE
+                state.visualConfig.visualizerMode.clipsToShapedCanvasInStereo
             if (plane1Visible) {
                 Box(
                     modifier = Modifier
@@ -1032,7 +1030,6 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                         )
                     }
                 },
-                onPinTile = remember { { SpatialPlayerRepository.pinTileToDesk(it) } },
                 onOpenQrLogin = remember { { SpatialPlayerRepository.openQrLogin(it) } },
                 onSwitchPlatformQr = remember { { SpatialPlayerRepository.openQrLogin(it) } },
                 onSubmitManualCookie = remember { { platform, cookie -> SpatialPlayerRepository.applyManualPlatformCookie(platform, cookie) } },
@@ -1192,6 +1189,19 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     }
                 }
 
+                val openCurrentArtist: (() -> Unit)? = if (!track?.artist.isNullOrBlank()) {
+                    {
+                        panelOpen = false
+                        audioFxPopoverOpen = false
+                        timelinePopoverOpen = false
+                        stageQuickMenuKey = null
+                        settingsModalOpen = false
+                        SpatialPlayerRepository.openArtistHotSongs()
+                    }
+                } else {
+                    null
+                }
+
                 FoliaNowPlayingCapsule(
                     trackTitle = track?.title ?: "Folia Space",
                     trackArtist = track?.artist.orEmpty(),
@@ -1216,6 +1226,7 @@ fun MainStudioScreen(modifier: Modifier = Modifier) {
                     compactProgress = false,
                     showSectionDivider = false,
                     showPopovers = !timelinePopoverOpen,
+                    onArtistClick = openCurrentArtist,
                     onCompanionAction = enterCompanion,
                 )
 

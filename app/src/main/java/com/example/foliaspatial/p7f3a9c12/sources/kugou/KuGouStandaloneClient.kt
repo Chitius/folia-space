@@ -2,6 +2,7 @@ package com.example.foliaspatial.p7f3a9c12.sources.kugou
 
 import android.content.Context
 import com.example.foliaspatial.p7f3a9c12.lyrics.KrcDecryptor
+import com.example.foliaspatial.p7f3a9c12.lyrics.LyricCandidateMatcher
 import com.example.foliaspatial.p7f3a9c12.lyrics.LyricParser
 import com.example.foliaspatial.p7f3a9c12.model.ExploreCategory
 import com.example.foliaspatial.p7f3a9c12.model.LyricLine
@@ -428,12 +429,32 @@ object KuGouStandaloneClient {
                     error("未找到酷狗歌词候选")
                 }
 
-                val maxToTry = minOf(candidates.length(), 2)
-                for (i in 0 until maxToTry) {
+                val validated = ArrayList<Pair<Int, JSONObject>>(candidates.length())
+                for (i in 0 until candidates.length()) {
                     val cand = candidates.optJSONObject(i) ?: continue
                     val id = cand.optCleanString("id")
                     val accessKey = cand.optCleanString("accesskey")
                     if (id.isEmpty() || accessKey.isEmpty()) continue
+                    val score = LyricCandidateMatcher.validateKuGouNativeCandidate(
+                        trackTitle = track.title,
+                        trackArtist = track.artist,
+                        trackDurationMs = track.durationMs,
+                        candSong = cand.optCleanString("song"),
+                        candSinger = cand.optCleanString("singer"),
+                        candDurationMs = cand.optLong("duration", 0L),
+                    ) ?: continue
+                    validated.add(score to cand)
+                }
+                if (validated.isEmpty()) {
+                    error("酷狗歌词候选与当前曲目不匹配，已跳过防错配")
+                }
+                validated.sortByDescending { it.first }
+
+                val maxToTry = minOf(validated.size, 3)
+                for (i in 0 until maxToTry) {
+                    val cand = validated[i].second
+                    val id = cand.optCleanString("id")
+                    val accessKey = cand.optCleanString("accesskey")
 
                     val krcLines = runCatching {
                         downloadAndParseKrc(id, accessKey, track.durationMs)
@@ -468,29 +489,19 @@ object KuGouStandaloneClient {
             val candidates = searchSongs(ctx, query, limit = 6).getOrNull().orEmpty()
             if (candidates.isEmpty()) return@runCatching emptyList()
 
-            val normTitle = normalizeMatchToken(title)
-            val normArtist = normalizeMatchToken(cleanArtist)
+            val ranked = candidates.mapNotNull { cand ->
+                val score = LyricCandidateMatcher.scoreCrossSourceCandidate(
+                    expectedTitle = title,
+                    expectedArtist = cleanArtist,
+                    expectedDurationMs = durationMs,
+                    candTitle = cand.title,
+                    candArtist = cand.artist,
+                    candDurationMs = cand.durationMs,
+                ) ?: return@mapNotNull null
+                score to cand
+            }.sortedByDescending { it.first }
 
-            val ranked = candidates.filter { cand ->
-                durationMs <= 0L || cand.durationMs <= 0L || abs(cand.durationMs - durationMs) <= 25_000L
-            }.sortedByDescending { cand ->
-                var score = 0
-                val ct = normalizeMatchToken(cand.title)
-                val ca = normalizeMatchToken(cand.artist)
-                if (normTitle.isNotEmpty() && ct == normTitle) score += 60
-                else if (normTitle.isNotEmpty() && (ct.contains(normTitle) || normTitle.contains(ct))) score += 35
-                if (normArtist.isNotEmpty() && (ca.contains(normArtist) || normArtist.contains(ca))) score += 25
-                if (durationMs > 0L && cand.durationMs > 0L) {
-                    val diff = abs(cand.durationMs - durationMs)
-                    when {
-                        diff <= 3_500L -> score += 30
-                        diff <= 9_000L -> score += 15
-                    }
-                }
-                score
-            }
-
-            for (match in ranked.take(2)) {
+            for ((_, match) in ranked.take(2)) {
                 val (fmt, lines) = fetchLyrics(match).getOrNull() ?: continue
                 if (fmt == "KRC" && lines.isNotEmpty()) {
                     return@runCatching lines

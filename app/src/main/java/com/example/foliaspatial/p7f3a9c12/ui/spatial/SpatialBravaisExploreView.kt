@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -55,13 +56,16 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.foliaspatial.p7f3a9c12.model.AiDualTheme
+import com.example.foliaspatial.p7f3a9c12.model.ArtistProfileData
 import com.example.foliaspatial.p7f3a9c12.model.BravaisDisplayMode
 import com.example.foliaspatial.p7f3a9c12.model.ExploreCategory
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
@@ -69,6 +73,7 @@ import com.example.foliaspatial.p7f3a9c12.model.PlaybackTelemetry
 import com.example.foliaspatial.p7f3a9c12.model.PlayerUiState
 import com.example.foliaspatial.p7f3a9c12.model.PlaylistTile
 import com.example.foliaspatial.p7f3a9c12.model.QrLoginPlatform
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchDockSide
 import com.example.foliaspatial.p7f3a9c12.model.ThemePaletteId
 import com.example.foliaspatial.p7f3a9c12.model.TrackItem
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
@@ -130,7 +135,6 @@ fun SpatialBravaisExploreView(
     onPlayTrack: (TrackItem) -> Unit,
     onPlayAllExpanded: () -> Unit,
     onAppendExpandedToQueue: () -> Unit,
-    onPinTile: (PlaylistTile?) -> Unit,
     onOpenQrLogin: (QrLoginPlatform) -> Unit,
     onSwitchPlatformQr: (QrLoginPlatform) -> Unit,
     onSubmitManualCookie: (QrLoginPlatform, String) -> Unit,
@@ -155,7 +159,17 @@ fun SpatialBravaisExploreView(
     telemetryFlow: StateFlow<PlaybackTelemetry> = SpatialPlayerRepository.telemetry,
 ) {
     val expandedTile = state.expandedTile
+    val activeArtistProfile = state.activeArtistProfile
     val isCollectionMode = expandedTile != null
+    val isAlbumPosterMode = expandedTile != null && expandedTile.isAlbumCollection()
+    val isArtistMode = activeArtistProfile != null && expandedTile == null
+    val isWidePosterMode = isArtistMode || isAlbumPosterMode
+    val isSubWallMode = isCollectionMode || isArtistMode
+    val activeSubWallId: String? = when {
+        expandedTile != null -> "col:${expandedTile.id}"
+        activeArtistProfile != null -> "artist:${activeArtistProfile.sourceType.name}:${activeArtistProfile.artistName}:${state.artistShowingAllSongs}"
+        else -> null
+    }
     val displayMode = state.bravaisDisplayMode
     val fadeEnabled = displayMode == BravaisDisplayMode.FEATHERED_BORDERLESS
 
@@ -163,7 +177,7 @@ fun SpatialBravaisExploreView(
     val wallIsDaylight = !chrome.isDark
     val activeWallAiTheme = state.activeSongAiTheme?.takeIf { state.aiThemeActiveForCurrentTrack }
     val wallBackdropPalette = rememberCoverFluidPalette(
-        coverUrl = state.currentTrack?.coverUrl ?: expandedTile?.coverUrl,
+        coverUrl = activeArtistProfile?.avatarUrl ?: state.currentTrack?.coverUrl ?: expandedTile?.coverUrl,
         fallback = state.visualConfig.palette,
         useCoverThemeColors = state.visualConfig.useCoverThemeColors,
         isDaylight = wallIsDaylight,
@@ -171,8 +185,8 @@ fun SpatialBravaisExploreView(
     )
     val targetWallBackdropColor = if (!wallIsDaylight) {
         lerp(Color(0xFF040508), wallBackdropPalette.deepBase, 0.34f)
-    } else if (isCollectionMode) {
-        // Deeper cool slate-porcelain behind the -4° frosted Xuan-paper spine so it floats unmistakably
+    } else if (isSubWallMode) {
+        // Deeper cool slate-porcelain behind the -4° / -10° sub-wall seam so it floats unmistakably
         lerp(Color(0xFFB4BFCE), wallBackdropPalette.secondary, 0.16f)
     } else {
         lerp(Color(0xFFC8D0DC), wallBackdropPalette.secondary, 0.14f)
@@ -228,18 +242,23 @@ fun SpatialBravaisExploreView(
     val isColdLaunchActive = wallTransition.isActiveState.value &&
         wallTransition.kind == BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN
 
-    // Unified transition & Collection spine retention state (prevents 1-frame blink or tile overlap).
+    // Unified transition & Collection / Artist Poster seam retention state (prevents 1-frame blink or tile overlap).
     var exitingSeamTile by remember { mutableStateOf<PlaylistTile?>(null) }
+    var exitingArtistProfile by remember { mutableStateOf<ArtistProfileData?>(null) }
+    var exitingArtistAllSongs by remember { mutableStateOf(false) }
     var exitingSeamTrackCount by remember { mutableIntStateOf(0) }
     var exitingSeamCollapsed by remember { mutableStateOf(false) }
     var holdExitSeamGapOpen by remember { mutableStateOf(false) }
     val prevSourceRef = remember { arrayOf(state.currentSource) }
     val prevCategoryRef = remember { arrayOf(state.exploreCategory) }
-    val prevExpandedIdRef = remember { arrayOf(expandedTile?.id) }
+    val prevSubWallIdRef = remember { arrayOf(activeSubWallId) }
     val prevExpandedTileRef = remember { arrayOf<PlaylistTile?>(expandedTile) }
+    val prevArtistProfileRef = remember { arrayOf<ArtistProfileData?>(if (isArtistMode) activeArtistProfile else null) }
+    val prevArtistAllSongsRef = remember { booleanArrayOf(state.artistShowingAllSongs) }
     val prevExpandedTrackCountRef = remember { intArrayOf(0) }
     val prevExpandedCollapsedRef = remember { booleanArrayOf(false) }
     val prevStageReturnNonceRef = remember { intArrayOf(lastConsumedStageReturnNonce) }
+    val lastViewportWidthDpState = remember { mutableFloatStateOf(1380f) }
 
     var collectionFilterQuery by remember { mutableStateOf("") }
     var isSpineCollapsed by remember { mutableStateOf(false) }
@@ -258,26 +277,58 @@ fun SpatialBravaisExploreView(
     } else {
         null
     }
-    val pendingEnterCollection = prevExpandedIdRef[0] == null &&
-        expandedTile != null &&
+    val pendingExitArtistProfile = if (!isArtistMode &&
+        exitingArtistProfile == null &&
+        prevArtistProfileRef[0] != null &&
+        stageReturnNonce == prevStageReturnNonceRef[0] &&
+        entranceProgressState.floatValue >= 0.999f &&
+        !isColdLaunchActive
+    ) {
+        prevArtistProfileRef[0]
+    } else {
+        null
+    }
+    val pendingEnterSubWall = prevSubWallIdRef[0] == null &&
+        activeSubWallId != null &&
         stageReturnNonce == prevStageReturnNonceRef[0] &&
         entranceProgressState.floatValue >= 0.999f &&
         !isColdLaunchActive
     val renderedSeamTile = expandedTile ?: exitingSeamTile ?: pendingExitSeamTile
+    val isRenderedAlbumPoster = renderedSeamTile != null && renderedSeamTile.isAlbumCollection()
+    val renderedArtistProfile = if (renderedSeamTile == null) {
+        (if (isArtistMode) activeArtistProfile else null) ?: exitingArtistProfile ?: pendingExitArtistProfile
+    } else {
+        null
+    }
+    val renderedArtistAllSongs = if (isArtistMode) {
+        state.artistShowingAllSongs
+    } else if (exitingArtistProfile != null) {
+        exitingArtistAllSongs
+    } else {
+        prevArtistAllSongsRef[0]
+    }
     val renderedSeamCollapsed = when {
         expandedTile != null -> isSpineCollapsed
         exitingSeamTile != null -> exitingSeamCollapsed
         else -> prevExpandedCollapsedRef[0]
     }
-    val effectiveSeamOpen = isCollectionMode ||
+    val effectiveSeamOpen = isSubWallMode ||
         exitingSeamTile != null ||
         pendingExitSeamTile != null ||
         holdExitSeamGapOpen
-    val holdCollectionTilt = effectiveSeamOpen
+    val targetTiltDeg = when {
+        isArtistMode ->
+            if (state.artistAlbumFilterQuery.isNotBlank()) HOME_TILT_DEG else ARTIST_POSTER_TILT_DEG
+        isAlbumPosterMode ->
+            if (collectionFilterQuery.isNotBlank()) HOME_TILT_DEG else ALBUM_POSTER_TILT_DEG
+        effectiveSeamOpen -> COLLECTION_TILT_DEG
+        else -> HOME_TILT_DEG
+    }
+    val isTiltingIn = targetTiltDeg != HOME_TILT_DEG
 
     val tiltDegState = animateFloatAsState(
-        targetValue = if (holdCollectionTilt) COLLECTION_TILT_DEG else HOME_TILT_DEG,
-        animationSpec = if (holdCollectionTilt) {
+        targetValue = targetTiltDeg,
+        animationSpec = if (isTiltingIn) {
             composeTween(
                 durationMillis = 950,
                 delayMillis = 120,
@@ -316,9 +367,6 @@ fun SpatialBravaisExploreView(
         state.currentSource == MusicSourceType.BODIAN_MUSIC ||
         state.currentSource == MusicSourceType.YOUTUBE_MUSIC ||
         state.currentSource == MusicSourceType.NETEASE_CLOUD
-    val pinnedTileIds = remember(state.pinnedTiles) {
-        state.pinnedTiles.mapTo(HashSet()) { it.id }
-    }
 
     val homeIcePhysics = rememberBravaisIceSkatePhysics(
         initialPan = homePanState.value,
@@ -328,16 +376,22 @@ fun SpatialBravaisExploreView(
         initialPan = Offset.Zero,
     )
     val collectionPanState = collectionIcePhysics.renderPanState
-    val activeIcePhysics = if (isCollectionMode) collectionIcePhysics else homeIcePhysics
+    val activeIcePhysics = if (isSubWallMode) collectionIcePhysics else homeIcePhysics
     val activeIcePhysicsUpdated by rememberUpdatedState(activeIcePhysics)
-    val currentIsCollection by rememberUpdatedState(isCollectionMode)
+    val currentIsCollection by rememberUpdatedState(isSubWallMode)
+    val artistPosterTargetWidthDp = computeArtistPosterSeamWidthDp(lastViewportWidthDpState.floatValue)
+    val resolvedOpenSeamWidthDp = when {
+        renderedArtistProfile != null || isRenderedAlbumPoster -> artistPosterTargetWidthDp
+        renderedSeamCollapsed -> CollectionSeamCollapsedWidth.value
+        else -> CollectionSeamFullWidth.value
+    }
     val seamWidthDpState = animateFloatAsState(
-        targetValue = if (renderedSeamCollapsed) CollectionSeamCollapsedWidth.value else CollectionSeamFullWidth.value,
-        animationSpec = composeTween(durationMillis = 240),
+        targetValue = resolvedOpenSeamWidthDp,
+        animationSpec = composeTween(durationMillis = 280),
         label = "collectionSeamWidthDp",
     )
     val targetWallSeamGapDp = if (effectiveSeamOpen) {
-        if (renderedSeamCollapsed) CollectionSeamCollapsedWidth.value else CollectionSeamFullWidth.value
+        resolvedOpenSeamWidthDp
     } else {
         0f
     }
@@ -354,9 +408,11 @@ fun SpatialBravaisExploreView(
     val transitionTokenRef = remember { intArrayOf(0) }
     val lastTappedScreenPosRef = remember { arrayOf<Offset?>(null) }
     val seamFlipRotY = remember {
-        Animatable(if (expandedTile != null && !isPendingStageReturnOnMount) 0f else -90f)
+        Animatable(if (isSubWallMode && !isPendingStageReturnOnMount) 0f else -90f)
     }
     val seamFlipRotYState = remember { seamFlipRotY.asState() }
+    val posterCrossfadeAlpha = remember { Animatable(1f) }
+    val posterCrossfadeAlphaState = remember { posterCrossfadeAlpha.asState() }
 
     // Dwell-hover 6×6 block reflow controller (zero-recomposition 90 Hz animation).
     val reflowController = remember { BravaisBlockReflowController() }
@@ -482,9 +538,17 @@ fun SpatialBravaisExploreView(
         }
     }
 
+    val rootDensityPx = LocalDensity.current.density
     val recenterCollectionSpine: () -> Unit = {
         val start = collectionIcePhysics.renderPanState.value
-        collectionIcePhysics.animateTo(Offset(0f, start.y), durationMs = 260L)
+        val targetXPx = if (isWidePosterMode) {
+            val vwDp = lastViewportWidthDpState.floatValue
+            val seamDp = computeArtistPosterSeamWidthDp(vwDp)
+            (vwDp * 0.145f - (vwDp - seamDp) * 0.5f) * rootDensityPx
+        } else {
+            0f
+        }
+        collectionIcePhysics.animateTo(Offset(targetXPx, start.y), durationMs = 260L)
     }
 
     LaunchedEffect(Unit) {
@@ -616,69 +680,195 @@ fun SpatialBravaisExploreView(
         }
     }
 
-    val iceSkateItems: List<BravaisIceSkateItem> = remember(
-        isCollectionMode,
-        state.exploreTiles,
-        pinnedTileIds,
-        expandedTile,
-        filteredCollectionTracks,
-        rawCollectionTracks.size,
-        state.currentTrack?.id,
-        state.songNotes,
-    ) {
-        if (!isCollectionMode) {
-            state.exploreTiles.map { tile ->
-                val itemId = "home_${tile.sourceType}_${tile.id}"
-                val isPinned = tile.id in pinnedTileIds
-                val badge = when {
-                    isPinned -> "已钉"
-                    tile.isToplist -> "榜单"
-                    tile.trackCount == 1 -> "单曲"
-                    tile.trackCount > 0 -> "歌单 · ${tile.trackCount}"
-                    else -> tile.sourceType.shortLabel
-                }
-                BravaisIceSkateItem(
-                    id = itemId,
-                    title = tile.title,
-                    subtitle = tile.subtitle,
-                    coverUrl = tile.localCoverPath?.takeIf { it.isNotBlank() } ?: tile.coverUrl,
-                    accentColorHex = tile.accentColorHex,
-                    badgeText = badge,
-                    isPinned = isPinned,
-                    isCurrentTrack = false,
-                    onClick = { onOpenTile(tile) },
-                    hasNote = state.songNotes.containsKey(itemId),
-                )
-            }
+    val rawArtistAlbums = activeArtistProfile?.albums.orEmpty()
+    val filteredArtistAlbums = remember(rawArtistAlbums, state.artistAlbumFilterQuery) {
+        val q = state.artistAlbumFilterQuery.trim()
+        if (q.isEmpty()) {
+            rawArtistAlbums
         } else {
-            val fallbackCover = expandedTile?.localCoverPath?.takeIf { it.isNotBlank() }
-                ?: expandedTile?.coverUrl
-            val fallbackAccent = expandedTile?.accentColorHex ?: 0xFF70D6FF
-            val totalCount = rawCollectionTracks.size.coerceAtLeast(1)
-            filteredCollectionTracks.map { (origIdx, track) ->
-                val itemId = "track_${track.sourceType}_${track.id}_$origIdx"
-                val isCurrent = track.id == state.currentTrack?.id
-                val idxText = formatCollectionTrackBadge(origIdx, totalCount)
-                BravaisIceSkateItem(
-                    id = itemId,
-                    title = track.title,
-                    subtitle = track.artist,
-                    coverUrl = track.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCover,
-                    accentColorHex = if (track.paletteHint.accentHex != 0L) track.paletteHint.accentHex else fallbackAccent,
-                    badgeText = if (isCurrent) "♪ $idxText" else idxText,
-                    isPinned = false,
-                    isCurrentTrack = isCurrent,
-                    onClick = {
-                        if (isCurrent) onEnterPlayerStage() else onPlayCollectionTrack(track)
-                    },
-                    hasNote = state.songNotes.containsKey(itemId),
-                )
+            rawArtistAlbums.filter { album ->
+                album.title.contains(q, ignoreCase = true) ||
+                    album.subtitle.contains(q, ignoreCase = true)
             }
         }
     }
-    val finiteWallPlan: FiniteWallPlan? = remember(iceSkateItems.size, isCollectionMode, state.bravaisFiniteWallMode) {
+    val artistAllSongsList = remember(activeArtistProfile) {
+        val p = activeArtistProfile ?: return@remember emptyList()
+        p.allSongs.ifEmpty { p.topSongs }
+    }
+
+    val albumWallArtPlan = remember(isAlbumPosterMode, expandedTile, rawCollectionTracks, collectionFilterQuery) {
+        if (isAlbumPosterMode && expandedTile != null && collectionFilterQuery.isBlank()) {
+            resolveAlbumWallArtPlan(expandedTile, rawCollectionTracks)
+        } else {
+            null
+        }
+    }
+    val albumMosaicUrl = if (albumWallArtPlan?.mode == AlbumWallArtMode.MOSAIC) {
+        albumWallArtPlan.mosaicCoverUrl
+    } else {
+        null
+    }
+    val appCtxForMosaic = LocalContext.current.applicationContext
+    var albumMosaicBitmap by remember(albumMosaicUrl) {
+        mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(
+            albumMosaicUrl?.let { SpatialCoverCache.normalizeUrl(it) }?.let { SpatialCoverCache.getMemory(it) },
+        )
+    }
+    LaunchedEffect(albumMosaicUrl) {
+        val url = albumMosaicUrl ?: run {
+            albumMosaicBitmap = null
+            return@LaunchedEffect
+        }
+        val loaded = SpatialCoverCache.load(appCtxForMosaic, url)
+        if (loaded != null) {
+            albumMosaicBitmap = loaded
+        }
+    }
+
+    val iceSkateItems: List<BravaisIceSkateItem> = remember(
+        isCollectionMode,
+        isArtistMode,
+        state.exploreTiles,
+        expandedTile,
+        filteredCollectionTracks,
+        rawCollectionTracks.size,
+        albumWallArtPlan,
+        activeArtistProfile,
+        filteredArtistAlbums,
+        artistAllSongsList,
+        state.artistShowingAllSongs,
+        state.currentTrack?.id,
+        state.songNotes,
+    ) {
+        when {
+            isCollectionMode -> {
+                val fallbackCover = expandedTile?.localCoverPath?.takeIf { it.isNotBlank() }
+                    ?: expandedTile?.coverUrl
+                val fallbackAccent = expandedTile?.accentColorHex ?: 0xFF70D6FF
+                val totalCount = rawCollectionTracks.size.coerceAtLeast(1)
+                val shardSet = if (albumWallArtPlan?.mode == AlbumWallArtMode.SHARD) {
+                    albumWallArtPlan.shardTrackIndices
+                } else {
+                    emptySet()
+                }
+                filteredCollectionTracks.map { (origIdx, track) ->
+                    val itemId = "track_${track.sourceType}_${track.id}_$origIdx"
+                    val isCurrent = track.id == state.currentTrack?.id
+                    val idxText = formatCollectionTrackBadge(origIdx, totalCount)
+                    BravaisIceSkateItem(
+                        id = itemId,
+                        title = track.title,
+                        subtitle = track.artist,
+                        coverUrl = track.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCover,
+                        accentColorHex = if (track.paletteHint.accentHex != 0L) track.paletteHint.accentHex else fallbackAccent,
+                        badgeText = if (isCurrent) "♪ $idxText" else idxText,
+                        isCurrentTrack = isCurrent,
+                        onClick = {
+                            if (isCurrent) onEnterPlayerStage() else onPlayCollectionTrack(track)
+                        },
+                        hasNote = state.songNotes.containsKey(itemId),
+                        useAlbumShard = origIdx in shardSet,
+                    )
+                }
+            }
+
+            isArtistMode -> {
+                val profile = activeArtistProfile!!
+                val fallbackCover = profile.avatarUrl
+                val fallbackAccent = profile.accentColorHex
+                if (state.artistShowingAllSongs) {
+                    val total = artistAllSongsList.size.coerceAtLeast(1)
+                    artistAllSongsList.mapIndexed { idx, track ->
+                        val itemId = "artist_all_${track.sourceType}_${track.id}_$idx"
+                        val isCurrent = track.id == state.currentTrack?.id
+                        val idxText = formatCollectionTrackBadge(idx, total)
+                        BravaisIceSkateItem(
+                            id = itemId,
+                            title = track.title,
+                            subtitle = track.artist,
+                            coverUrl = track.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCover,
+                            accentColorHex = if (track.paletteHint.accentHex != 0L) track.paletteHint.accentHex else fallbackAccent,
+                            badgeText = if (isCurrent) "♪ $idxText" else idxText,
+                            isCurrentTrack = isCurrent,
+                            onClick = {
+                                if (isCurrent) onEnterPlayerStage()
+                                else SpatialPlayerRepository.playTrackInArtistProfile(track)
+                            },
+                            hasNote = state.songNotes.containsKey(itemId),
+                        )
+                    }
+                } else {
+                    val topSongs = profile.topSongs
+                    val topCount = topSongs.size.coerceAtLeast(1)
+                    val out = ArrayList<BravaisIceSkateItem>(topSongs.size + filteredArtistAlbums.size)
+                    // Hot Songs FIRST (never filtered out by album filter — matches upstream bravaisArtistModel.ts)
+                    topSongs.forEachIndexed { idx, track ->
+                        val itemId = "artist_song_${track.sourceType}_${track.id}_$idx"
+                        val isCurrent = track.id == state.currentTrack?.id
+                        val idxText = formatCollectionTrackBadge(idx, topCount)
+                        out += BravaisIceSkateItem(
+                            id = itemId,
+                            title = track.title,
+                            subtitle = track.artist,
+                            coverUrl = track.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCover,
+                            accentColorHex = if (track.paletteHint.accentHex != 0L) track.paletteHint.accentHex else fallbackAccent,
+                            badgeText = if (isCurrent) "♪ $idxText" else idxText,
+                            isCurrentTrack = isCurrent,
+                            onClick = {
+                                if (isCurrent) onEnterPlayerStage()
+                                else SpatialPlayerRepository.playTrackInArtistProfile(track)
+                            },
+                            hasNote = state.songNotes.containsKey(itemId),
+                        )
+                    }
+                    // Artist Albums SECOND (filtered by albumFilterQuery, clicking opens Album Collection)
+                    filteredArtistAlbums.forEachIndexed { idx, album ->
+                        val itemId = "artist_alb_${album.sourceType}_${album.id}_$idx"
+                        val badge = if (album.trackCount > 0) "专辑 · ${album.trackCount}" else "专辑"
+                        out += BravaisIceSkateItem(
+                            id = itemId,
+                            title = album.title,
+                            subtitle = album.subtitle,
+                            coverUrl = album.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCover,
+                            accentColorHex = album.accentColorHex,
+                            badgeText = badge,
+                            isCurrentTrack = false,
+                            onClick = { onOpenTile(album) },
+                            hasNote = state.songNotes.containsKey(itemId),
+                        )
+                    }
+                    out
+                }
+            }
+
+            else -> {
+                state.exploreTiles.map { tile ->
+                    val itemId = "home_${tile.sourceType}_${tile.id}"
+                    val badge = when {
+                        tile.isToplist -> "榜单"
+                        tile.trackCount == 1 -> "单曲"
+                        tile.trackCount > 0 -> "歌单 · ${tile.trackCount}"
+                        else -> tile.sourceType.shortLabel
+                    }
+                    BravaisIceSkateItem(
+                        id = itemId,
+                        title = tile.title,
+                        subtitle = tile.subtitle,
+                        coverUrl = tile.localCoverPath?.takeIf { it.isNotBlank() } ?: tile.coverUrl,
+                        accentColorHex = tile.accentColorHex,
+                        badgeText = badge,
+                        isCurrentTrack = false,
+                        onClick = { onOpenTile(tile) },
+                        hasNote = state.songNotes.containsKey(itemId),
+                    )
+                }
+            }
+        }
+    }
+    val finiteWallPlan: FiniteWallPlan? = remember(iceSkateItems.size, isSubWallMode, state.bravaisFiniteWallMode) {
         if (state.bravaisFiniteWallMode) {
-            buildFiniteWallPlan(itemCount = iceSkateItems.size, isCollectionMode = isCollectionMode)
+            buildFiniteWallPlan(itemCount = iceSkateItems.size, isCollectionMode = isSubWallMode)
         } else {
             null
         }
@@ -686,12 +876,41 @@ fun SpatialBravaisExploreView(
     val finiteWallPlanUpdated by rememberUpdatedState(finiteWallPlan)
     val tileScale = state.bravaisTileScale.coerceIn(0.70f, 1.40f)
     val bakeTierScale = resolveIceSkateBakeTierScale(tileScale)
+    val activeArtistPalettePair = renderedArtistProfile?.let { rememberArtistPosterPaletteState(it) }
+    val activeAlbumPalettePair = if (isRenderedAlbumPoster && renderedSeamTile != null) {
+        rememberAlbumPosterPaletteState(renderedSeamTile, rawCollectionTracks)
+    } else {
+        null
+    }
+    val artistWallTintArgb = if (isArtistMode && activeArtistPalettePair != null) {
+        activeArtistPalettePair.first.wallTint.toArgb()
+    } else {
+        0
+    }
+    val albumShardBlockArgb = if (isAlbumPosterMode && albumWallArtPlan?.mode == AlbumWallArtMode.SHARD && activeAlbumPalettePair != null) {
+        activeAlbumPalettePair.first.block.toArgb()
+    } else {
+        0
+    }
+    val albumShardAccentArgb = if (isAlbumPosterMode && albumWallArtPlan?.mode == AlbumWallArtMode.SHARD && activeAlbumPalettePair != null) {
+        activeAlbumPalettePair.first.accent.toArgb()
+    } else {
+        0
+    }
     val retainedHomeTableRef = remember(state.currentSource, state.exploreCategory, bakeTierScale, wallIsDaylight) {
         arrayOf<Pair<List<String>, BravaisFastTileTable>?>(null)
     }
     val currentItemIds = remember(iceSkateItems) { iceSkateItems.map { it.id } }
-    val fastTable = remember(currentItemIds, isCollectionMode, bakeTierScale, wallIsDaylight) {
-        if (!isCollectionMode) {
+    val fastTable = remember(
+        currentItemIds,
+        isSubWallMode,
+        bakeTierScale,
+        wallIsDaylight,
+        artistWallTintArgb,
+        albumShardBlockArgb,
+        albumShardAccentArgb,
+    ) {
+        if (!isSubWallMode) {
             val cached = retainedHomeTableRef[0]
             if (cached != null && cached.first == currentItemIds) {
                 cached.second
@@ -711,18 +930,35 @@ fun SpatialBravaisExploreView(
                 itemCount = iceSkateItems.size,
                 bakeTierScale = bakeTierScale,
                 isDaylight = wallIsDaylight,
+                artistWallTintArgb = artistWallTintArgb,
+                albumShardBlockArgb = albumShardBlockArgb,
+                albumShardAccentArgb = albumShardAccentArgb,
             )
         }
     }
-    val hoverFastTable = fastTable
+    // Upstream `.has-poster-wall` & `.has-album-wall`: hovered resting tiles instantly clear tint/shard/mosaic to 100% vivid cover art.
+    val hoverFastTable = if (artistWallTintArgb != 0 || albumShardBlockArgb != 0 || albumMosaicBitmap != null) {
+        remember(currentItemIds, bakeTierScale, wallIsDaylight) {
+            BravaisFastTileTable(
+                itemCount = iceSkateItems.size,
+                bakeTierScale = bakeTierScale,
+                isDaylight = wallIsDaylight,
+                artistWallTintArgb = 0,
+                albumShardBlockArgb = 0,
+                albumShardAccentArgb = 0,
+            )
+        }
+    } else {
+        fastTable
+    }
 
     val wallIdentityMatchesPrev = state.currentSource == prevSourceRef[0] &&
         state.exploreCategory == prevCategoryRef[0] &&
-        expandedTile?.id == prevExpandedIdRef[0] &&
+        activeSubWallId == prevSubWallIdRef[0] &&
         stageReturnNonce == prevStageReturnNonceRef[0]
 
     // Read wallTransition.isActiveState.value inside this composition scope so finishing a
-    // transition ALWAYS triggers this SideEffect and snapshots the live Collection/Home wall!
+    // transition ALWAYS triggers this SideEffect and snapshots the live Collection/Artist/Home wall!
     val isWallTransitionActive = wallTransition.isActiveState.value
 
     fun buildCurrentWallSnapshot(): BravaisWallTransitionSnapshot? {
@@ -731,7 +967,7 @@ fun SpatialBravaisExploreView(
             items = iceSkateItems,
             fastTable = fastTable,
             pan = activeIcePhysics.renderPanState.value,
-            isCollectionMode = isCollectionMode,
+            isCollectionMode = isSubWallMode,
             seamWidthDp = animatedWallSeamGapDpState.value,
             tiltDeg = tiltDegState.value,
             finiteWallPlan = finiteWallPlan,
@@ -749,12 +985,12 @@ fun SpatialBravaisExploreView(
         if (!isWallTransitionActive && wallIdentityMatchesPrev && iceSkateItems.isNotEmpty()) {
             buildCurrentWallSnapshot()?.let { fresh ->
                 lastStableSnapshotRef[0] = fresh
-                if (isCollectionMode) {
+                if (isSubWallMode) {
                     lastCollectionSnapshotRef[0] = fresh
                 }
             }
-        } else if (isCollectionMode && expandedTile?.id == prevExpandedIdRef[0] && iceSkateItems.isNotEmpty()) {
-            // Keep a fresh live Collection snapshot even during Enter tail so immediate Back
+        } else if (isSubWallMode && activeSubWallId == prevSubWallIdRef[0] && iceSkateItems.isNotEmpty()) {
+            // Keep a fresh live sub-wall snapshot even during Enter tail so immediate Back
             // never falls back to a stale HomeSnapshot.
             buildCurrentWallSnapshot()?.let { fresh ->
                 lastCollectionSnapshotRef[0] = fresh
@@ -772,7 +1008,7 @@ fun SpatialBravaisExploreView(
         else -> prevExpandedTrackCountRef[0]
     }
 
-    val hasSearchStrip = !isCollectionMode && state.searchResults.isNotEmpty()
+    val hasSearchStrip = false
     val hasStatusBanner = !state.statusBanner.isNullOrBlank()
     val latestHasSearchStrip by rememberUpdatedState(hasSearchStrip)
     val hasExploreModalOverlay = settingsModalOpen ||
@@ -832,13 +1068,26 @@ fun SpatialBravaisExploreView(
         val reflowScope = rememberCoroutineScope()
         val viewportWPx = with(density) { viewportW.toPx() }
         val viewportHPx = with(density) { viewportH.toPx() }
+        val artistSeamWidthPx = with(density) { computeArtistPosterSeamWidthDp(viewportW.value).dp.toPx() }
+        val artistDefaultPanXPx = viewportWPx * 0.145f - (viewportWPx - artistSeamWidthPx) * 0.5f
+
+        SideEffect {
+            lastViewportWidthDpState.floatValue = viewportW.value
+        }
+
+        // If SpatialBravaisExploreView mounts directly into Artist or Album Poster Mode, snap left-center poster framing immediately.
+        LaunchedEffect(isWidePosterMode, viewportWPx) {
+            if (isWidePosterMode && abs(collectionIcePhysics.renderPanState.value.x) < 1f) {
+                collectionIcePhysics.snapTo(Offset(artistDefaultPanXPx, 0f))
+            }
+        }
 
         // Symmetric synchronous freeze on Frame N BEFORE first draw:
-        // - Collection -> Home: freeze outgoing Collection wings so Home tiles never flash behind exiting spine.
-        // - Home -> Collection: freeze outgoing Home wall so Collection/empty tiles never flash for 1 frame!
+        // - SubWall -> Home: freeze outgoing Collection/Artist wings so Home tiles never flash behind exiting seam.
+        // - Home -> SubWall: freeze outgoing Home wall so Collection/Artist tiles never flash for 1 frame!
         SideEffect {
             when {
-                pendingExitSeamTile != null &&
+                (pendingExitSeamTile != null || pendingExitArtistProfile != null) &&
                     (!wallTransition.isActiveState.value || wallTransition.kind != BravaisWallTransitionKind.FLIP_EXIT_COLLECTION) -> {
                     val snap = lastStableSnapshotRef[0]?.takeIf { it.isCollectionMode }
                         ?: lastCollectionSnapshotRef[0]
@@ -853,7 +1102,7 @@ fun SpatialBravaisExploreView(
                         )
                     }
                 }
-                pendingEnterCollection &&
+                pendingEnterSubWall &&
                     (!wallTransition.isActiveState.value || wallTransition.kind != BravaisWallTransitionKind.FLIP_ENTER_COLLECTION) -> {
                     val snap = lastStableSnapshotRef[0]
                     if (snap != null) {
@@ -870,29 +1119,42 @@ fun SpatialBravaisExploreView(
             }
         }
 
-        // Unified Bravais wall & Collection spine choreography (rotateY flip, source Lift Wave,
-        // and Lyric Stage -> Bravais Wall top-left diagonal lift wave with zero spine overlap).
+        // Unified Bravais wall, Collection spine & Artist Poster choreography (rotateY flip, source Lift Wave,
+        // and Lyric Stage -> Bravais Wall top-left diagonal lift wave with zero seam overlap).
         val latestExpandedTile by rememberUpdatedState(expandedTile)
-        val latestWaitingForWall by rememberUpdatedState(if (isCollectionMode) state.isLoadingExpandedTile else state.isLoadingExplore)
+        val latestIsSubWallMode by rememberUpdatedState(isSubWallMode)
+        val latestWaitingForWall by rememberUpdatedState(
+            when {
+                isCollectionMode -> state.isLoadingExpandedTile
+                isArtistMode -> state.isLoadingArtistProfile
+                else -> state.isLoadingExplore
+            },
+        )
         val latestItemsEmpty by rememberUpdatedState(iceSkateItems.isEmpty())
 
-        LaunchedEffect(state.currentSource, state.exploreCategory, expandedTile?.id, stageReturnNonce) {
+        LaunchedEffect(state.currentSource, state.exploreCategory, activeSubWallId, stageReturnNonce) {
             val prevSrc = prevSourceRef[0]
             val prevCat = prevCategoryRef[0]
-            val prevExpId = prevExpandedIdRef[0]
+            val prevSubId = prevSubWallIdRef[0]
             val prevExpTile = prevExpandedTileRef[0]
+            val prevArtProf = prevArtistProfileRef[0]
+            val prevArtAll = prevArtistAllSongsRef[0]
             val prevStageNonce = prevStageReturnNonceRef[0]
 
             val curSrc = state.currentSource
             val curCat = state.exploreCategory
+            val curSubId = activeSubWallId
             val curExpTile = expandedTile
-            val curExpId = curExpTile?.id
+            val curArtProf = if (isArtistMode) activeArtistProfile else null
+            val curArtAll = state.artistShowingAllSongs
             val curStageNonce = stageReturnNonce
 
             prevSourceRef[0] = curSrc
             prevCategoryRef[0] = curCat
-            prevExpandedIdRef[0] = curExpId
+            prevSubWallIdRef[0] = curSubId
             prevExpandedTileRef[0] = curExpTile
+            prevArtistProfileRef[0] = curArtProf
+            prevArtistAllSongsRef[0] = curArtAll
             prevStageReturnNonceRef[0] = curStageNonce
 
             val isStageReturn = curStageNonce > 0 && curStageNonce != prevStageNonce
@@ -905,12 +1167,16 @@ fun SpatialBravaisExploreView(
                 stableHoveredTileKeyState.value = null
                 isHoveringQuickActionsState.value = false
                 exitingSeamTile = null
+                exitingArtistProfile = null
                 holdExitSeamGapOpen = false
                 entranceFrozen = false
                 backdropEntranceState.floatValue = 1f
                 entranceProgressState.floatValue = 1f
                 topChromeEntranceVisible = true
                 bottomChromeEntranceVisible = true
+                if (curArtProf != null || curExpTile?.isAlbumCollection() == true) {
+                    collectionIcePhysics.snapTo(Offset(artistDefaultPanXPx, 0f))
+                }
                 try {
                     seamFlipRotY.snapTo(-90f)
                     wallTransition.begin(
@@ -931,7 +1197,7 @@ fun SpatialBravaisExploreView(
                         wallTransition.elapsedMsState.floatValue = elapsedMs
                     }
                     wallTransition.finish()
-                    if (curExpTile != null) {
+                    if (curSubId != null) {
                         seamFlipRotY.animateTo(
                             targetValue = 0f,
                             animationSpec = composeTween(
@@ -944,8 +1210,9 @@ fun SpatialBravaisExploreView(
                     if (transitionTokenRef[0] == myToken) {
                         wallTransition.finish()
                         exitingSeamTile = null
+                        exitingArtistProfile = null
                         holdExitSeamGapOpen = false
-                        seamFlipRotY.snapTo(if (latestExpandedTile != null) 0f else -90f)
+                        seamFlipRotY.snapTo(if (latestIsSubWallMode) 0f else -90f)
                         latestBuildWallSnapshot()?.let { fresh ->
                             lastStableSnapshotRef[0] = fresh
                             if (fresh.isCollectionMode) lastCollectionSnapshotRef[0] = fresh
@@ -955,11 +1222,15 @@ fun SpatialBravaisExploreView(
                 return@LaunchedEffect
             }
 
+            val curIsWidePoster = curArtProf != null || curExpTile?.isAlbumCollection() == true
+            val prevWasWidePoster = (prevExpTile == null && prevArtProf != null) ||
+                prevExpTile?.isAlbumCollection() == true
+
             if (entranceProgressState.floatValue < 0.999f ||
                 (wallTransition.isActiveState.value && wallTransition.kind == BravaisWallTransitionKind.COLD_LAUNCH_LIFT_IN)
             ) {
-                if (curExpTile != null) {
-                    collectionIcePhysics.snapTo(Offset.Zero)
+                if (curSubId != null) {
+                    collectionIcePhysics.snapTo(if (curIsWidePoster) Offset(artistDefaultPanXPx, 0f) else Offset.Zero)
                     collectionFilterQuery = ""
                     isSpineCollapsed = false
                     seamFlipRotY.snapTo(0f)
@@ -971,8 +1242,8 @@ fun SpatialBravaisExploreView(
 
             val snap = lastStableSnapshotRef[0]
             if (snap == null) {
-                if (curExpTile != null) {
-                    collectionIcePhysics.snapTo(Offset.Zero)
+                if (curSubId != null) {
+                    collectionIcePhysics.snapTo(if (curIsWidePoster) Offset(artistDefaultPanXPx, 0f) else Offset.Zero)
                     collectionFilterQuery = ""
                     isSpineCollapsed = false
                     seamFlipRotY.snapTo(0f)
@@ -983,13 +1254,13 @@ fun SpatialBravaisExploreView(
             }
 
             val wallChanged = curSrc != prevSrc ||
-                (prevExpId == null && curExpId != null) ||
-                (prevExpId != null && curExpId == null) ||
-                (prevExpId != null && curExpId != null && prevExpId != curExpId) ||
-                (curExpId == null && curCat != prevCat)
+                (prevSubId == null && curSubId != null) ||
+                (prevSubId != null && curSubId == null) ||
+                (prevSubId != null && curSubId != null && prevSubId != curSubId) ||
+                (curSubId == null && curCat != prevCat)
             if (!wallChanged) return@LaunchedEffect
 
-            if (curSrc != prevSrc || (prevExpId != null && curExpId == null)) {
+            if (curSrc != prevSrc || (prevSubId != null && curSubId == null)) {
                 pendingLocateTrackId = null
             }
 
@@ -1003,10 +1274,11 @@ fun SpatialBravaisExploreView(
                 when {
                     curSrc != prevSrc -> {
                         exitingSeamTile = null
+                        exitingArtistProfile = null
                         holdExitSeamGapOpen = false
                         seamFlipRotY.snapTo(-90f)
-                        if (curExpTile != null) {
-                            collectionIcePhysics.snapTo(Offset.Zero)
+                        if (curSubId != null) {
+                            collectionIcePhysics.snapTo(if (curIsWidePoster) Offset(artistDefaultPanXPx, 0f) else Offset.Zero)
                             collectionFilterQuery = ""
                             isSpineCollapsed = false
                         }
@@ -1038,7 +1310,7 @@ fun SpatialBravaisExploreView(
                             wallTransition.elapsedMsState.floatValue = elapsedMs
                         }
                         wallTransition.finish()
-                        if (curExpTile != null) {
+                        if (curSubId != null) {
                             seamFlipRotY.animateTo(
                                 targetValue = 0f,
                                 animationSpec = composeTween(
@@ -1049,141 +1321,225 @@ fun SpatialBravaisExploreView(
                         }
                     }
 
-                    prevExpId == null && curExpId != null -> {
-                        // Enter Collection (Unified double-sided wall flip + earlier spine enter at 240ms):
-                        // Seam opens 0 -> 216.dp & wall tilts 0° -> -4° while double-sided cards flip in-place;
-                        // spine starts flipping in (-90° -> 0°, 220ms) concurrently at elapsedMs >= 240f.
+                    prevSubId == null && curSubId != null -> {
                         exitingSeamTile = null
+                        exitingArtistProfile = null
                         holdExitSeamGapOpen = false
-                        seamFlipRotY.snapTo(-90f)
-                        collectionIcePhysics.snapTo(Offset.Zero)
+                        collectionIcePhysics.snapTo(if (curIsWidePoster) Offset(artistDefaultPanXPx, 0f) else Offset.Zero)
                         collectionFilterQuery = ""
                         isSpineCollapsed = false
 
                         val origin = lastTappedScreenPosRef[0] ?: Offset(viewportWPx * 0.5f, viewportHPx * 0.5f)
                         lastTappedScreenPosRef[0] = null
 
-                        wallTransition.begin(
-                            kind = BravaisWallTransitionKind.FLIP_ENTER_COLLECTION,
-                            snapshot = snap,
-                            originScreenPx = origin,
-                            radialFlip = true,
-                        )
-                        if (latestItemsEmpty && latestWaitingForWall) {
-                            var waited = 0L
-                            while (latestItemsEmpty && latestWaitingForWall && waited < 420L) {
-                                delay(16L)
-                                waited += 16L
-                            }
-                        }
-                        var lastNs = 0L
-                        var elapsedMs = 0f
-                        var spineFlipLaunched = false
-                        var spineFlipJob: Job? = null
-                        while (elapsedMs < FLIP_MAX_TOTAL_MS) {
-                            val dtMs = withFrameNanos { nowNs ->
-                                val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
-                                lastNs = nowNs
-                                dt
-                            }
-                            elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
-                            wallTransition.elapsedMsState.floatValue = elapsedMs
-                            if (!spineFlipLaunched && elapsedMs >= 240f) {
-                                spineFlipLaunched = true
-                                spineFlipJob = launch {
-                                    seamFlipRotY.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = composeTween(
-                                            durationMillis = 220,
-                                            easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
-                                        ),
-                                    )
+                        if (curIsWidePoster) {
+                            // Enter Wide Artist or Album Poster (Desktop expand + rapid fade-in reveal):
+                            // NO 3D flip; left & right posters smoothly push apart (`0 -> 468.dp`) while
+                            // the Tempera poster emerges cleanly inside the widening slit!
+                            seamFlipRotY.snapTo(0f)
+                            posterCrossfadeAlpha.snapTo(1f)
+                            wallTransition.begin(
+                                kind = BravaisWallTransitionKind.FLIP_ENTER_COLLECTION,
+                                snapshot = snap,
+                                originScreenPx = origin,
+                                radialFlip = true,
+                            )
+                            if (latestItemsEmpty && latestWaitingForWall) {
+                                var waited = 0L
+                                while (latestItemsEmpty && latestWaitingForWall && waited < 420L) {
+                                    delay(16L)
+                                    waited += 16L
                                 }
                             }
-                        }
-                        spineFlipJob?.join()
-                        if (!spineFlipLaunched) {
-                            seamFlipRotY.animateTo(
-                                targetValue = 0f,
-                                animationSpec = composeTween(
-                                    durationMillis = 220,
-                                    easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
-                                ),
+                            var lastNs = 0L
+                            var elapsedMs = 0f
+                            while (elapsedMs < FLIP_MAX_TOTAL_MS) {
+                                val dtMs = withFrameNanos { nowNs ->
+                                    val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
+                                    lastNs = nowNs
+                                    dt
+                                }
+                                elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
+                                wallTransition.elapsedMsState.floatValue = elapsedMs
+                            }
+                            wallTransition.finish()
+                        } else {
+                            // Enter Narrow Collection Spine (Unified double-sided wall flip + earlier spine enter at 240ms)
+                            seamFlipRotY.snapTo(-90f)
+                            wallTransition.begin(
+                                kind = BravaisWallTransitionKind.FLIP_ENTER_COLLECTION,
+                                snapshot = snap,
+                                originScreenPx = origin,
+                                radialFlip = true,
                             )
+                            if (latestItemsEmpty && latestWaitingForWall) {
+                                var waited = 0L
+                                while (latestItemsEmpty && latestWaitingForWall && waited < 420L) {
+                                    delay(16L)
+                                    waited += 16L
+                                }
+                            }
+                            var lastNs = 0L
+                            var elapsedMs = 0f
+                            var spineFlipLaunched = false
+                            var spineFlipJob: Job? = null
+                            while (elapsedMs < FLIP_MAX_TOTAL_MS) {
+                                val dtMs = withFrameNanos { nowNs ->
+                                    val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
+                                    lastNs = nowNs
+                                    dt
+                                }
+                                elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
+                                wallTransition.elapsedMsState.floatValue = elapsedMs
+                                if (!spineFlipLaunched && elapsedMs >= 240f) {
+                                    spineFlipLaunched = true
+                                    spineFlipJob = launch {
+                                        seamFlipRotY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = composeTween(
+                                                durationMillis = 220,
+                                                easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                            spineFlipJob?.join()
+                            if (!spineFlipLaunched) {
+                                seamFlipRotY.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = composeTween(
+                                        durationMillis = 220,
+                                        easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
+                                    ),
+                                )
+                            }
+                            wallTransition.finish()
                         }
-                        wallTransition.finish()
                     }
 
-                    prevExpId != null && curExpId == null -> {
-                        // Leave Collection: retain exiting seam & hold wings/seam frozen at elapsedMs=0,
-                        // flip seam out FIRST (0° -> 90°, 150ms), unmount seam, ~55ms breath, then close
-                        // animatedWallSeamGapDp (216 -> 0.dp) & tilt (-4° -> 0°) while flipping tiles back to Home.
-                        exitingSeamTile = prevExpTile
-                        exitingSeamTrackCount = prevExpandedTrackCountRef[0]
-                        exitingSeamCollapsed = prevExpandedCollapsedRef[0]
-                        holdExitSeamGapOpen = true
+                    prevSubId != null && curSubId == null -> {
                         val exitSnap = snap.takeIf { it.isCollectionMode }
                             ?: lastCollectionSnapshotRef[0]
                             ?: snap
-                        wallTransition.begin(
-                            kind = BravaisWallTransitionKind.FLIP_EXIT_COLLECTION,
-                            snapshot = exitSnap,
-                            originScreenPx = Offset(viewportWPx * 0.5f, viewportHPx * 0.5f),
-                            radialFlip = true,
-                        )
-                        seamFlipRotY.animateTo(
-                            targetValue = 90f,
-                            animationSpec = composeTween(
-                                durationMillis = 150,
-                                easing = CubicBezierEasing(0.55f, 0f, 0.9f, 0.45f),
-                            ),
-                        )
-                        exitingSeamTile = null
-                        collectionFilterQuery = ""
-                        isSpineCollapsed = false
-                        delay(55L)
-                        holdExitSeamGapOpen = false
-                        var lastNs = 0L
-                        var elapsedMs = 0f
-                        while (elapsedMs < FLIP_MAX_TOTAL_MS) {
-                            val dtMs = withFrameNanos { nowNs ->
-                                val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
-                                lastNs = nowNs
-                                dt
+                        if (prevWasWidePoster) {
+                            // Leave Wide Artist or Album Poster (Desktop reverse collapse + fade-out):
+                            // Immediately release gap (`468 -> 0.dp`) and tilt (`-10° -> 0°`) while keeping
+                            // outgoing poster mounted so it smoothly closes & fades out as walls rejoin!
+                            exitingSeamTile = prevExpTile
+                            exitingArtistProfile = if (prevExpTile == null) prevArtProf else null
+                            exitingArtistAllSongs = prevArtAll
+                            holdExitSeamGapOpen = false
+                            seamFlipRotY.snapTo(0f)
+                            posterCrossfadeAlpha.snapTo(1f)
+                            wallTransition.begin(
+                                kind = BravaisWallTransitionKind.FLIP_EXIT_COLLECTION,
+                                snapshot = exitSnap,
+                                originScreenPx = Offset(viewportWPx * 0.5f, viewportHPx * 0.5f),
+                                radialFlip = true,
+                            )
+                            var lastNs = 0L
+                            var elapsedMs = 0f
+                            while (elapsedMs < FLIP_MAX_TOTAL_MS) {
+                                val dtMs = withFrameNanos { nowNs ->
+                                    val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
+                                    lastNs = nowNs
+                                    dt
+                                }
+                                elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
+                                wallTransition.elapsedMsState.floatValue = elapsedMs
                             }
-                            elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
-                            wallTransition.elapsedMsState.floatValue = elapsedMs
+                            exitingSeamTile = null
+                            exitingArtistProfile = null
+                            collectionFilterQuery = ""
+                            wallTransition.finish()
+                        } else {
+                            // Leave Narrow Collection Spine: flip seam out FIRST (0° -> 90°, 150ms),
+                            // unmount seam, ~55ms breath, then close seam gap & tilt back to 0° while flipping tiles to Home.
+                            exitingSeamTile = prevExpTile
+                            exitingArtistProfile = null
+                            exitingSeamTrackCount = prevExpandedTrackCountRef[0]
+                            exitingSeamCollapsed = prevExpandedCollapsedRef[0]
+                            holdExitSeamGapOpen = true
+                            wallTransition.begin(
+                                kind = BravaisWallTransitionKind.FLIP_EXIT_COLLECTION,
+                                snapshot = exitSnap,
+                                originScreenPx = Offset(viewportWPx * 0.5f, viewportHPx * 0.5f),
+                                radialFlip = true,
+                            )
+                            seamFlipRotY.animateTo(
+                                targetValue = 90f,
+                                animationSpec = composeTween(
+                                    durationMillis = 150,
+                                    easing = CubicBezierEasing(0.55f, 0f, 0.9f, 0.45f),
+                                ),
+                            )
+                            exitingSeamTile = null
+                            collectionFilterQuery = ""
+                            isSpineCollapsed = false
+                            delay(55L)
+                            holdExitSeamGapOpen = false
+                            var lastNs = 0L
+                            var elapsedMs = 0f
+                            while (elapsedMs < FLIP_MAX_TOTAL_MS) {
+                                val dtMs = withFrameNanos { nowNs ->
+                                    val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
+                                    lastNs = nowNs
+                                    dt
+                                }
+                                elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
+                                wallTransition.elapsedMsState.floatValue = elapsedMs
+                            }
+                            wallTransition.finish()
                         }
-                        wallTransition.finish()
                     }
 
-                    prevExpId != null && curExpId != null && prevExpId != curExpId -> {
-                        // Direct Collection -> Collection switch: flip old seam out, flip wings double-sided,
-                        // and bring new spine in concurrently at elapsedMs >= 240f.
-                        exitingSeamTile = prevExpTile
-                        exitingSeamTrackCount = prevExpandedTrackCountRef[0]
-                        exitingSeamCollapsed = prevExpandedCollapsedRef[0]
-                        holdExitSeamGapOpen = true
+                    prevSubId != null && curSubId != null && prevSubId != curSubId -> {
                         val switchSnap = snap.takeIf { it.isCollectionMode }
                             ?: lastCollectionSnapshotRef[0]
                             ?: snap
+                        val prevWasArtist = prevWasWidePoster
+                        val curIsArtist = curIsWidePoster
+
+                        exitingSeamTile = prevExpTile
+                        exitingArtistProfile = if (prevWasArtist) prevArtProf else null
+                        exitingArtistAllSongs = prevArtAll
+                        exitingSeamTrackCount = prevExpandedTrackCountRef[0]
+                        exitingSeamCollapsed = prevExpandedCollapsedRef[0]
+                        holdExitSeamGapOpen = true
+
                         wallTransition.begin(
                             kind = BravaisWallTransitionKind.FLIP_ENTER_COLLECTION,
                             snapshot = switchSnap,
                             originScreenPx = Offset(viewportWPx * 0.5f, viewportHPx * 0.5f),
                             radialFlip = true,
                         )
-                        seamFlipRotY.animateTo(
-                            targetValue = 90f,
-                            animationSpec = composeTween(
-                                durationMillis = 150,
-                                easing = CubicBezierEasing(0.55f, 0f, 0.9f, 0.45f),
-                            ),
-                        )
+                        if (prevWasArtist) {
+                            // Wide Artist Poster exits with crisp fade-out (no awkward 468dp spin)
+                            posterCrossfadeAlpha.animateTo(
+                                targetValue = 0f,
+                                animationSpec = composeTween(durationMillis = 120),
+                            )
+                        } else {
+                            seamFlipRotY.animateTo(
+                                targetValue = 90f,
+                                animationSpec = composeTween(
+                                    durationMillis = 150,
+                                    easing = CubicBezierEasing(0.55f, 0f, 0.9f, 0.45f),
+                                ),
+                            )
+                        }
                         exitingSeamTile = null
+                        exitingArtistProfile = null
                         holdExitSeamGapOpen = false
-                        seamFlipRotY.snapTo(-90f)
-                        collectionIcePhysics.snapTo(Offset.Zero)
+                        if (curIsArtist) {
+                            seamFlipRotY.snapTo(0f)
+                            posterCrossfadeAlpha.snapTo(0f)
+                        } else {
+                            seamFlipRotY.snapTo(-90f)
+                            posterCrossfadeAlpha.snapTo(1f)
+                        }
+                        collectionIcePhysics.snapTo(if (curIsArtist) Offset(artistDefaultPanXPx, 0f) else Offset.Zero)
                         collectionFilterQuery = ""
                         isSpineCollapsed = false
                         if (latestItemsEmpty && latestWaitingForWall) {
@@ -1195,8 +1551,9 @@ fun SpatialBravaisExploreView(
                         }
                         var lastNs = 0L
                         var elapsedMs = 0f
-                        var spineFlipLaunched = false
-                        var spineFlipJob: Job? = null
+                        var revealLaunched = false
+                        var revealJob: Job? = null
+                        val revealDelayMs = if (curIsArtist) 110f else 240f
                         while (elapsedMs < FLIP_MAX_TOTAL_MS) {
                             val dtMs = withFrameNanos { nowNs ->
                                 val dt = if (lastNs == 0L) 16f else ((nowNs - lastNs) / 1_000_000f).coerceIn(0f, 50f)
@@ -1205,34 +1562,40 @@ fun SpatialBravaisExploreView(
                             }
                             elapsedMs = (elapsedMs + dtMs).coerceAtMost(FLIP_MAX_TOTAL_MS)
                             wallTransition.elapsedMsState.floatValue = elapsedMs
-                            if (!spineFlipLaunched && elapsedMs >= 240f) {
-                                spineFlipLaunched = true
-                                spineFlipJob = launch {
-                                    seamFlipRotY.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = composeTween(
-                                            durationMillis = 220,
-                                            easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
-                                        ),
-                                    )
+                            if (!revealLaunched && elapsedMs >= revealDelayMs) {
+                                revealLaunched = true
+                                revealJob = launch {
+                                    if (curIsArtist) {
+                                        posterCrossfadeAlpha.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = composeTween(durationMillis = 190),
+                                        )
+                                    } else {
+                                        seamFlipRotY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = composeTween(
+                                                durationMillis = 220,
+                                                easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
-                        spineFlipJob?.join()
-                        if (!spineFlipLaunched) {
-                            seamFlipRotY.animateTo(
-                                targetValue = 0f,
-                                animationSpec = composeTween(
-                                    durationMillis = 220,
-                                    easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f),
-                                ),
-                            )
+                        revealJob?.join()
+                        if (!revealLaunched) {
+                            if (curIsArtist) {
+                                posterCrossfadeAlpha.animateTo(1f, composeTween(190))
+                            } else {
+                                seamFlipRotY.animateTo(0f, composeTween(220, easing = CubicBezierEasing(0.2f, 0.7f, 0.25f, 1f)))
+                            }
                         }
                         wallTransition.finish()
                     }
 
-                    curExpId == null && curCat != prevCat -> {
+                    curSubId == null && curCat != prevCat -> {
                         exitingSeamTile = null
+                        exitingArtistProfile = null
                         holdExitSeamGapOpen = false
                         seamFlipRotY.snapTo(-90f)
                         wallTransition.begin(
@@ -1266,8 +1629,10 @@ fun SpatialBravaisExploreView(
                 if (transitionTokenRef[0] == myToken) {
                     wallTransition.finish()
                     exitingSeamTile = null
+                    exitingArtistProfile = null
                     holdExitSeamGapOpen = false
-                    seamFlipRotY.snapTo(if (latestExpandedTile != null) 0f else -90f)
+                    seamFlipRotY.snapTo(if (latestIsSubWallMode) 0f else -90f)
+                    posterCrossfadeAlpha.snapTo(1f)
                     latestBuildWallSnapshot()?.let { fresh ->
                         lastStableSnapshotRef[0] = fresh
                         if (fresh.isCollectionMode) lastCollectionSnapshotRef[0] = fresh
@@ -1287,7 +1652,7 @@ fun SpatialBravaisExploreView(
         val safeLeft = classicPortalInset
         val safeRight = (viewportW - classicPortalInset).coerceAtLeast(safeLeft + 100.dp)
         val targetSafeTopDp = when {
-            isCollectionMode -> if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 34f else 18f
+            isSubWallMode -> if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 34f else 18f
             hasSearchStrip -> 132f
             else -> 76f
         }
@@ -1303,7 +1668,7 @@ fun SpatialBravaisExploreView(
         val safeBottom = (viewportH - 90.dp)
             .coerceAtLeast(safeTop + 120.dp)
         val hitSafeTop = when {
-            isCollectionMode -> 18.dp
+            isSubWallMode -> 18.dp
             hasSearchStrip -> 130.dp
             else -> 72.dp
         }
@@ -1436,7 +1801,7 @@ fun SpatialBravaisExploreView(
         }
 
         // Bind finite wall pan bounds into active physics (null = infinite unbounded skating)
-        LaunchedEffect(activeIcePhysics, finiteWallPlan, viewportWPx, viewportHPx, density.density, tileScale, isCollectionMode, seamWidthDpState.value) {
+        LaunchedEffect(activeIcePhysics, finiteWallPlan, viewportWPx, viewportHPx, density.density, tileScale, isSubWallMode, seamWidthDpState.value) {
             val plan = finiteWallPlan
             if (plan == null) {
                 activeIcePhysics.panBounds = null
@@ -1445,7 +1810,7 @@ fun SpatialBravaisExploreView(
                 val blockPitchWPx = ICE_SKATE_BLOCK_PITCH_W_DP * tileScale * density.density
                 val blockPitchHPx = ICE_SKATE_BLOCK_PITCH_H_DP * tileScale * density.density
                 val halfSeamShiftPx = computeHalfSeamShiftPx(
-                    isCollectionMode = isCollectionMode,
+                    isCollectionMode = isSubWallMode,
                     seamWidthDp = seamWidthDpState.value,
                     tileScale = tileScale,
                     densityPx = density.density,
@@ -1616,7 +1981,7 @@ fun SpatialBravaisExploreView(
         }
 
         // Keep off-screen spine side visible outside the tile pointerInput Box so quick-nav taps never hit edge tiles.
-        var activeOffscreenSpineSide by remember(expandedTile?.id) { mutableStateOf(OffscreenSpineSide.NONE) }
+        var activeOffscreenSpineSide by remember(activeSubWallId) { mutableStateOf(OffscreenSpineSide.NONE) }
 
         // Full-bleed unified ice-skate pointer surface (drag + inertia fling + scroll wheel + hover dwell + <0.01ms hit-test tap).
         Box(
@@ -1939,11 +2304,15 @@ fun SpatialBravaisExploreView(
                 val rotWPx = viewportWRoundPx + bleedRoundPx * 2
                 val rotHPx = viewportHRoundPx + bleedRoundPx * 2
                 val activePanState = activeIcePhysics.renderPanState
-                val isWaiting = if (isCollectionMode) state.isLoadingExpandedTile else state.isLoadingExplore
+                val isWaiting = when {
+                    isCollectionMode -> state.isLoadingExpandedTile
+                    isArtistMode -> state.isLoadingArtistProfile
+                    else -> state.isLoadingExplore
+                }
 
                 BravaisIceSkateWall(
                     displayItems = iceSkateItems,
-                    isCollectionMode = isCollectionMode,
+                    isCollectionMode = isSubWallMode,
                     displayMode = displayMode,
                     isWaiting = isWaiting,
                     viewportW = viewportW,
@@ -1967,6 +2336,11 @@ fun SpatialBravaisExploreView(
                     safeTopDpState = animatedSafeTopDpState,
                     renderExpandedCardInSeparate3dLayer = !isChromeModalBlocking && !isWallTransitioning,
                     backdropEntranceProgressState = backdropEntranceState,
+                    albumMosaicCover = if (isAlbumPosterMode && collectionFilterQuery.isBlank() && albumWallArtPlan?.mode == AlbumWallArtMode.MOSAIC) {
+                        albumMosaicBitmap
+                    } else {
+                        null
+                    },
                 )
 
                 // Card-local single-SpaceRenderNode experimental 3D top-left magnetic peel-up & reverse
@@ -1991,7 +2365,7 @@ fun SpatialBravaisExploreView(
                             displayItems = iceSkateItems,
                             fastTable = fastTable,
                             reflowController = reflowController,
-                            isCollectionMode = isCollectionMode,
+                            isCollectionMode = isSubWallMode,
                             displayMode = displayMode,
                             viewportW = viewportW,
                             viewportH = viewportH,
@@ -2017,13 +2391,18 @@ fun SpatialBravaisExploreView(
                 val showRestHoverOverlay = !activeIcePhysics.isKineticGlidingState.value &&
                     entranceProgressState.floatValue >= 0.999f &&
                     !wallTransition.isActiveState.value &&
-                    !pendingEnterCollection &&
+                    !pendingEnterSubWall &&
                     pendingExitSeamTile == null &&
+                    pendingExitArtistProfile == null &&
                     !isChromeModalBlocking &&
                     !reflowController.isAnimatingState.value &&
                     iceSkateItems.isNotEmpty()
                 if (showRestHoverOverlay) {
-                    val modeTag = if (isCollectionMode) "rest_${expandedTile?.id}" else "rest_${state.currentSource}_${state.exploreCategory}"
+                    val modeTag = when {
+                        isCollectionMode -> "rest_${expandedTile?.id}"
+                        isArtistMode -> "rest_artist_${activeArtistProfile?.artistName}_${state.artistShowingAllSongs}"
+                        else -> "rest_${state.currentSource}_${state.exploreCategory}"
+                    }
                     OversizedRotatedSpaceHost(
                         rotWPx = rotWPx,
                         rotHPx = rotHPx,
@@ -2037,7 +2416,7 @@ fun SpatialBravaisExploreView(
                             items = iceSkateItems,
                             fastTable = fastTable,
                             hoverFastTable = hoverFastTable,
-                            isCollectionMode = isCollectionMode,
+                            isCollectionMode = isSubWallMode,
                             displayMode = displayMode,
                             viewportW = viewportW,
                             viewportH = viewportH,
@@ -2119,10 +2498,9 @@ fun SpatialBravaisExploreView(
                 }
             }
 
-            // Dedicated full-height -4° host for BravaisCollectionSeam sharing exact tile-parity
-            // fade (FEATHERED_BORDERLESS vs CLASSIC_RECT) flush with the flat wall plane.
-            // Remains mounted via `renderedSeamTile` during exit flip so `-4°` & `0° -> 90°` complete cleanly.
-            if (renderedSeamTile != null) {
+            // Dedicated full-height rotated host for BravaisCollectionSeam (-4°) OR BravaisArtistPosterSeam (-10°)
+            // sharing exact tile-parity fade (FEATHERED_BORDERLESS vs CLASSIC_RECT) flush with the flat wall plane.
+            if (renderedSeamTile != null || renderedArtistProfile != null) {
                 val density = LocalDensity.current
                 val bleedPx = with(density) { RotateBleed.toPx() }
                 val bleedRoundPx = bleedPx.roundToInt()
@@ -2148,6 +2526,41 @@ fun SpatialBravaisExploreView(
                 val pivotYPx = viewportHPx * 0.5f
                 val edgeTriggerPx = with(density) { 56.dp.toPx() }
 
+                val isArtistSeamRendered = (renderedSeamTile == null && renderedArtistProfile != null) || isRenderedAlbumPoster
+                // Computes exact seam pan.x synchronized 1:1 with `BravaisIceSkateCanvas` unifiedPan during
+                // enter/exit transitions AND exact vertical compensation `yComp = -panX * tan(tiltDeg)` so
+                // panning horizontally moves BOTH Collection Spine (-4°) & Artist Poster (-10°) purely
+                // horizontally in screen space (`ΔY_screen ≡ 0`)!
+                fun resolveLiveSeamPanXPx(): Float {
+                    val baseX = collectionPanState.value.x
+                    if (wallTransition.isActiveState.value &&
+                        (wallTransition.kind == BravaisWallTransitionKind.FLIP_ENTER_COLLECTION ||
+                            wallTransition.kind == BravaisWallTransitionKind.FLIP_EXIT_COLLECTION)
+                    ) {
+                        val snapPanX = wallTransition.snapshot?.pan?.x
+                        if (snapPanX != null) {
+                            val panT = solveCubicBezierY(
+                                (wallTransition.elapsedMsState.value / 250f).coerceIn(0f, 1f),
+                                0.4f,
+                                0f,
+                                0.2f,
+                                1f,
+                            )
+                            return snapPanX + (baseX - snapPanX) * panT
+                        }
+                    }
+                    return baseX
+                }
+
+                fun resolveDisplayedSeamWidthPx(): Float {
+                    val widthDp = if (isArtistSeamRendered) {
+                        animatedWallSeamGapDpState.value.coerceAtMost(artistPosterTargetWidthDp)
+                    } else {
+                        seamWidthDpState.value
+                    }
+                    return with(density) { widthDp.dp.toPx() }.coerceAtLeast(0f)
+                }
+
                 val seamCombinedFadeSpanProvider: () -> CombinedTileFadeSpan = remember(
                     viewportWPx,
                     bleedPx,
@@ -2157,20 +2570,26 @@ fun SpatialBravaisExploreView(
                     pivotYPx,
                     collectionPanState,
                     seamWidthDpState,
+                    animatedWallSeamGapDpState,
                     animatedSafeTopDpState,
                     tiltDegState,
+                    isArtistSeamRendered,
+                    artistPosterTargetWidthDp,
                     density,
                 ) {
                     {
-                        val curSeamWidthPx = with(density) { seamWidthDpState.value.dp.toPx() }
+                        val curSeamWidthPx = resolveDisplayedSeamWidthPx().coerceAtLeast(1f)
                         val curStaticSeamXPx = (viewportWPx - curSeamWidthPx) * 0.5f
-                        val leftPx = curStaticSeamXPx + collectionPanState.value.x
+                        val livePanXPx = resolveLiveSeamPanXPx()
+                        val leftPx = curStaticSeamXPx + livePanXPx
                         val liveEdgeTopPx = edgeBounds.liveEdgeTopPx(animatedSafeTopDpState.value * density.density)
                         val curTiltDeg = tiltDegState.value
+                        val yCompPx = computeSeamHorizontalPanVerticalCompPx(livePanXPx, curTiltDeg)
+                            .coerceIn(-bleedPx * 0.85f, bleedPx * 0.85f)
                         CombinedTileFadeSpan(
                             h = computeTileHorizontalFadeSpan(
                                 tileLeftPx = leftPx,
-                                tileTopPx = -bleedPx,
+                                tileTopPx = -bleedPx + yCompPx,
                                 tileWidthPx = curSeamWidthPx,
                                 tileHeightPx = rotHPx.toFloat(),
                                 edgeLeftPx = edgeBounds.edgeLeftPx,
@@ -2182,7 +2601,7 @@ fun SpatialBravaisExploreView(
                             ),
                             v = computeTileVerticalFadeSpan(
                                 tileLeftPx = leftPx,
-                                tileTopPx = -bleedPx,
+                                tileTopPx = -bleedPx + yCompPx,
                                 tileWidthPx = curSeamWidthPx,
                                 tileHeightPx = rotHPx.toFloat(),
                                 edgeTopPx = liveEdgeTopPx,
@@ -2198,6 +2617,7 @@ fun SpatialBravaisExploreView(
 
                 val offscreenSpineSide by remember(
                     viewportWPx,
+                    bleedPx,
                     safeTopPx,
                     safeBottomPx,
                     edgeTriggerPx,
@@ -2205,28 +2625,120 @@ fun SpatialBravaisExploreView(
                     pivotYPx,
                     collectionPanState,
                     seamWidthDpState,
+                    animatedWallSeamGapDpState,
                     tiltDegState,
+                    isArtistSeamRendered,
+                    artistPosterTargetWidthDp,
                     density,
                 ) {
                     derivedStateOf {
-                        val curSeamWidthPx = with(density) { seamWidthDpState.value.dp.toPx() }
+                        val curSeamWidthPx = resolveDisplayedSeamWidthPx().coerceAtLeast(1f)
                         val curStaticSeamXPx = (viewportWPx - curSeamWidthPx) * 0.5f
+                        val livePanXPx = resolveLiveSeamPanXPx()
+                        val curTiltDeg = tiltDegState.value
+                        val yCompPx = computeSeamHorizontalPanVerticalCompPx(livePanXPx, curTiltDeg)
+                            .coerceIn(-bleedPx * 0.85f, bleedPx * 0.85f)
                         resolveOffscreenSpineSide(
-                            seamLeftPx = curStaticSeamXPx + collectionPanState.value.x,
-                            seamTopPx = safeTopPx,
+                            seamLeftPx = curStaticSeamXPx + livePanXPx,
+                            seamTopPx = safeTopPx + yCompPx,
                             seamWidthPx = curSeamWidthPx,
                             seamHeightPx = (safeBottomPx - safeTopPx).coerceAtLeast(1f),
                             viewportWidthPx = viewportWPx.toFloat(),
                             edgeTriggerPx = edgeTriggerPx,
                             pivotXPx = pivotXPx,
                             pivotYPx = pivotYPx,
-                            tiltDeg = tiltDegState.value,
+                            tiltDeg = curTiltDeg,
                         )
                     }
                 }
 
                 LaunchedEffect(offscreenSpineSide) {
                     activeOffscreenSpineSide = offscreenSpineSide
+                }
+
+                val seamPositionModifier = Modifier
+                    .offset {
+                        val curSeamWidthPx = resolveDisplayedSeamWidthPx()
+                        val curStaticSeamXPx = (viewportWPx - curSeamWidthPx) * 0.5f
+                        val livePanXPx = resolveLiveSeamPanXPx()
+                        val yCompPx = computeSeamHorizontalPanVerticalCompPx(livePanXPx, tiltDegState.value)
+                            .coerceIn(-bleedPx * 0.85f, bleedPx * 0.85f)
+                        IntOffset(
+                            x = (bleedPx + curStaticSeamXPx + livePanXPx).roundToInt(),
+                            y = yCompPx.roundToInt(),
+                        )
+                    }
+                    .zOffset { XrZLayers.WALL_COLLECTION_SPINE.dp.toPx() }
+                val seamBodyFadeModifier = Modifier.optimizedEdgeFadeMask(seamCombinedFadeSpanProvider)
+                val seamLeafFadeResolver = remember(
+                    viewportWPx,
+                    bleedPx,
+                    edgeBounds,
+                    pivotXPx,
+                    pivotYPx,
+                    collectionPanState,
+                    seamWidthDpState,
+                    animatedWallSeamGapDpState,
+                    animatedSafeTopDpState,
+                    tiltDegState,
+                    isArtistSeamRendered,
+                    artistPosterTargetWidthDp,
+                    density,
+                ) {
+                    SeamLeafFadeSpanResolver { leafOffsetInSeamPx, leafSizePx, leafTotalZDp ->
+                        val curSeamWidthPx = resolveDisplayedSeamWidthPx().coerceAtLeast(1f)
+                        val curStaticSeamXPx = (viewportWPx - curSeamWidthPx) * 0.5f
+                        val livePanXPx = resolveLiveSeamPanXPx()
+                        val liveEdgeTopPx = edgeBounds.liveEdgeTopPx(animatedSafeTopDpState.value * density.density)
+                        val curTiltDeg = tiltDegState.value
+                        val yCompPx = computeSeamHorizontalPanVerticalCompPx(livePanXPx, curTiltDeg)
+                            .coerceIn(-bleedPx * 0.85f, bleedPx * 0.85f)
+                        val leafLeftPx = curStaticSeamXPx + livePanXPx + leafOffsetInSeamPx.x
+                        val leafTopPx = -bleedPx + yCompPx + leafOffsetInSeamPx.y
+                        val leafW = leafSizePx.width.toFloat().coerceAtLeast(1f)
+                        val leafH = leafSizePx.height.toFloat().coerceAtLeast(1f)
+                        val alignedLeftPx = computePerspectiveAlignedEdgeX(
+                            borderScreenXPx = edgeBounds.edgeLeftPx,
+                            pivotXPx = pivotXPx,
+                            leafTotalZDp = leafTotalZDp,
+                        )
+                        val alignedRightPx = computePerspectiveAlignedEdgeX(
+                            borderScreenXPx = edgeBounds.edgeRightPx,
+                            pivotXPx = pivotXPx,
+                            leafTotalZDp = leafTotalZDp,
+                        )
+                        val alignedFadeW = if (edgeBounds.fadeWidthPx <= 0.5f) {
+                            0f
+                        } else {
+                            edgeBounds.fadeWidthPx * ((alignedRightPx - alignedLeftPx) / (edgeBounds.edgeRightPx - edgeBounds.edgeLeftPx).coerceAtLeast(1f))
+                        }
+                        CombinedTileFadeSpan(
+                            h = computeTileHorizontalFadeSpan(
+                                tileLeftPx = leafLeftPx,
+                                tileTopPx = leafTopPx,
+                                tileWidthPx = leafW,
+                                tileHeightPx = leafH,
+                                edgeLeftPx = alignedLeftPx,
+                                edgeRightPx = alignedRightPx,
+                                fadeWidthPx = alignedFadeW,
+                                pivotXPx = pivotXPx,
+                                pivotYPx = pivotYPx,
+                                tiltDeg = curTiltDeg,
+                            ),
+                            v = computeTileVerticalFadeSpan(
+                                tileLeftPx = leafLeftPx,
+                                tileTopPx = leafTopPx,
+                                tileWidthPx = leafW,
+                                tileHeightPx = leafH,
+                                edgeTopPx = liveEdgeTopPx,
+                                edgeBottomPx = edgeBounds.edgeBottomPx.coerceAtLeast(liveEdgeTopPx + 1f),
+                                fadeHeightPx = edgeBounds.fadeHeightPx,
+                                pivotXPx = pivotXPx,
+                                pivotYPx = pivotYPx,
+                                tiltDeg = curTiltDeg,
+                            ),
+                        )
+                    }
                 }
 
                 OversizedRotatedSpaceHost(
@@ -2237,47 +2749,101 @@ fun SpatialBravaisExploreView(
                     tiltDegProvider = { tiltDegState.value },
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    BravaisCollectionSeam(
-                        tile = renderedSeamTile,
-                        trackCount = renderedSeamTrackCount,
-                        isLoading = expandedTile != null && state.isLoadingExpandedTile && rawCollectionTracks.isEmpty(),
-                        isPinned = renderedSeamTile.id in pinnedTileIds,
-                        isCollapsed = renderedSeamCollapsed,
-                        seamWidthDpState = seamWidthDpState,
-                        filterQuery = collectionFilterQuery,
-                        onFilterQueryChange = { collectionFilterQuery = it },
-                        onBack = onCloseExpandedTile,
-                        onRecenter = recenterCollectionSpine,
-                        onToggleCollapse = { isSpineCollapsed = !isSpineCollapsed },
-                        onPlayAll = onPlayAllExpanded,
-                        onShufflePlay = onShufflePlayExpanded,
-                        onAppendToQueue = onAppendExpandedToQueue,
-                        onTogglePin = {
-                            onPinTile(renderedSeamTile)
-                        },
-                        visualConfig = state.visualConfig,
-                        backgroundCoverUrl = state.currentTrack?.coverUrl ?: renderedSeamTile.coverUrl,
-                        isPlaying = state.isPlaying,
-                        isDaylight = wallIsDaylight,
-                        seamFlipRotYDegState = seamFlipRotYState,
-                        interactionEnabled = expandedTile != null,
-                        viewportW = viewportW,
-                        panState = collectionPanState,
-                        viewportH = viewportH,
-                        safeTop = if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 40.dp else 28.dp,
-                        bottomClearance = 122.dp,
-                        modifier = Modifier
-                            .offset {
-                                val curSeamWidthPx = with(density) { seamWidthDpState.value.dp.toPx() }
-                                val curStaticSeamXPx = (viewportWPx - curSeamWidthPx) * 0.5f
-                                IntOffset(
-                                    x = (bleedPx + curStaticSeamXPx + collectionPanState.value.x).roundToInt(),
-                                    y = 0,
-                                )
-                            }
-                            .zOffset { XrZLayers.WALL_COLLECTION_SPINE.dp.toPx() }
-                            .optimizedEdgeFadeMask(seamCombinedFadeSpanProvider),
-                    )
+                    if (renderedSeamTile != null) {
+                        if (renderedSeamTile.isAlbumCollection()) {
+                            BravaisAlbumPosterSeam(
+                                tile = renderedSeamTile,
+                                tracks = rawCollectionTracks,
+                                isLoading = expandedTile != null && state.isLoadingExpandedTile && rawCollectionTracks.isEmpty(),
+                                filterQuery = collectionFilterQuery,
+                                onFilterQueryChange = { collectionFilterQuery = it },
+                                onOpenArtist = { artistName ->
+                                    SpatialPlayerRepository.openArtistHotSongs(
+                                        artistName = artistName,
+                                        preferredSource = renderedSeamTile.sourceType,
+                                    )
+                                },
+                                onPlayAll = onPlayAllExpanded,
+                                onShufflePlay = onShufflePlayExpanded,
+                                onAppendToQueue = onAppendExpandedToQueue,
+                                onRecenter = recenterCollectionSpine,
+                                onRefresh = {
+                                    SpatialPlayerRepository.openPlaylistTile(
+                                        renderedSeamTile.copy(preloadedTracks = emptyList()),
+                                    )
+                                },
+                                fullWidthDp = artistPosterTargetWidthDp,
+                                openWidthDpState = animatedWallSeamGapDpState,
+                                viewportH = viewportH,
+                                safeTop = if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 40.dp else 28.dp,
+                                bottomClearance = 122.dp,
+                                activeArtistHint = state.activeArtistProfile?.artistName.orEmpty(),
+                                interactionEnabled = expandedTile != null,
+                                bodyFadeModifier = seamBodyFadeModifier,
+                                leafFadeResolver = seamLeafFadeResolver,
+                                albumPaletteOverride = activeAlbumPalettePair?.second,
+                                modifier = seamPositionModifier,
+                            )
+                        } else {
+                            BravaisCollectionSeam(
+                                tile = renderedSeamTile,
+                                trackCount = renderedSeamTrackCount,
+                                isLoading = expandedTile != null && state.isLoadingExpandedTile && rawCollectionTracks.isEmpty(),
+                                isCollapsed = renderedSeamCollapsed,
+                                seamWidthDpState = seamWidthDpState,
+                                filterQuery = collectionFilterQuery,
+                                onFilterQueryChange = { collectionFilterQuery = it },
+                                onBack = onCloseExpandedTile,
+                                onRecenter = recenterCollectionSpine,
+                                onToggleCollapse = { isSpineCollapsed = !isSpineCollapsed },
+                                onPlayAll = onPlayAllExpanded,
+                                onShufflePlay = onShufflePlayExpanded,
+                                onAppendToQueue = onAppendExpandedToQueue,
+                                visualConfig = state.visualConfig,
+                                backgroundCoverUrl = state.currentTrack?.coverUrl ?: renderedSeamTile.coverUrl,
+                                isPlaying = state.isPlaying,
+                                isDaylight = wallIsDaylight,
+                                seamFlipRotYDegState = seamFlipRotYState,
+                                interactionEnabled = expandedTile != null,
+                                viewportW = viewportW,
+                                panState = collectionPanState,
+                                viewportH = viewportH,
+                                safeTop = if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 40.dp else 28.dp,
+                                bottomClearance = 122.dp,
+                                bodyFadeModifier = seamBodyFadeModifier,
+                                leafFadeResolver = seamLeafFadeResolver,
+                                modifier = seamPositionModifier,
+                            )
+                        }
+                    } else if (renderedArtistProfile != null) {
+                        BravaisArtistPosterSeam(
+                            profile = renderedArtistProfile,
+                            isLoading = isArtistMode && state.isLoadingArtistProfile,
+                            showingAllSongs = renderedArtistAllSongs,
+                            albumFilterQuery = state.artistAlbumFilterQuery,
+                            onAlbumFilterChange = { SpatialPlayerRepository.updateArtistAlbumFilter(it) },
+                            onBack = { SpatialPlayerRepository.closeArtistProfile() },
+                            onPlayTopSongs = { SpatialPlayerRepository.playArtistTopSongs(shuffle = false, morphToStage = false) },
+                            onShuffleTopSongs = { SpatialPlayerRepository.playArtistTopSongs(shuffle = true, morphToStage = false) },
+                            onEnqueueTopSongs = { SpatialPlayerRepository.enqueueArtistTopSongs() },
+                            onPlaySong = { track -> SpatialPlayerRepository.playTrackInArtistProfile(track) },
+                            onToggleAllSongs = { SpatialPlayerRepository.toggleArtistAllSongs() },
+                            onRecenter = recenterCollectionSpine,
+                            onRefresh = { SpatialPlayerRepository.refreshArtistProfile() },
+                            visualConfig = state.visualConfig,
+                            fullWidthDp = artistPosterTargetWidthDp,
+                            openWidthDpState = animatedWallSeamGapDpState,
+                            viewportH = viewportH,
+                            safeTop = if (displayMode == BravaisDisplayMode.CLASSIC_RECT) 40.dp else 28.dp,
+                            bottomClearance = 122.dp,
+                            contentCrossfadeAlphaState = posterCrossfadeAlphaState,
+                            interactionEnabled = isArtistMode,
+                            bodyFadeModifier = seamBodyFadeModifier,
+                            leafFadeResolver = seamLeafFadeResolver,
+                            posterPaletteOverride = activeArtistPalettePair?.second,
+                            modifier = seamPositionModifier,
+                        )
+                    }
                 }
             }
         }
@@ -2298,17 +2864,29 @@ fun SpatialBravaisExploreView(
             val rotWPx = viewportWRoundPx + bleedRoundPx * 2
             val rotHPx = viewportHRoundPx + bleedRoundPx * 2
 
-            val expandedTrack: TrackItem? = if (isCollectionMode) {
-                filteredCollectionTracks.getOrNull(expandedReflowTarget.itemIndex)?.second
-            } else {
-                state.exploreTiles.getOrNull(expandedReflowTarget.itemIndex)
+            val expandedTrack: TrackItem? = when {
+                isCollectionMode -> filteredCollectionTracks.getOrNull(expandedReflowTarget.itemIndex)?.second
+                isArtistMode -> {
+                    if (state.artistShowingAllSongs) {
+                        artistAllSongsList.getOrNull(expandedReflowTarget.itemIndex)
+                    } else {
+                        activeArtistProfile?.topSongs?.getOrNull(expandedReflowTarget.itemIndex)
+                    }
+                }
+                else -> state.exploreTiles.getOrNull(expandedReflowTarget.itemIndex)
                     ?.preloadedTracks?.takeIf { it.size == 1 }?.firstOrNull()
             }
-            val expandedPlaylistTile: PlaylistTile? = if (!isCollectionMode) {
-                state.exploreTiles.getOrNull(expandedReflowTarget.itemIndex)
+            val expandedPlaylistTile: PlaylistTile? = when {
+                isCollectionMode -> null
+                isArtistMode -> {
+                    if (state.artistShowingAllSongs) null
+                    else {
+                        val albumIdx = expandedReflowTarget.itemIndex - (activeArtistProfile?.topSongs?.size ?: 0)
+                        filteredArtistAlbums.getOrNull(albumIdx)
+                    }
+                }
+                else -> state.exploreTiles.getOrNull(expandedReflowTarget.itemIndex)
                     ?.takeIf { it.preloadedTracks.size != 1 }
-            } else {
-                null
             }
 
             if (expandedTrack != null || expandedPlaylistTile != null) {
@@ -2335,13 +2913,12 @@ fun SpatialBravaisExploreView(
                         safeBottom = safeBottom,
                         safeTopDpState = animatedSafeTopDpState,
                         bleedPx = bleedPx,
-                        isCollectionMode = isCollectionMode,
+                        isCollectionMode = isSubWallMode,
                         tileScale = tileScale,
                         isDaylight = wallIsDaylight,
                         expandedTrack = expandedTrack,
                         expandedPlaylistTile = expandedPlaylistTile,
                         isTrackLiked = expandedTrack != null && expandedTrack.id in state.likedTrackIds,
-                        isTilePinned = expandedPlaylistTile != null && expandedPlaylistTile.id in pinnedTileIds,
                         onHoverQuickActions = { hovering ->
                             isHoveringQuickActionsState.value = hovering
                         },
@@ -2364,12 +2941,7 @@ fun SpatialBravaisExploreView(
                         onAppendPlaylistTileToQueue = { tile ->
                             if (tile.preloadedTracks.isNotEmpty()) {
                                 SpatialPlayerRepository.appendTracksToQueue(tile.preloadedTracks, tile.title)
-                            } else {
-                                onPinTile(tile)
                             }
-                        },
-                        onPinPlaylistTile = { tile ->
-                            onPinTile(tile)
                         },
                     )
                 }
@@ -2377,7 +2949,8 @@ fun SpatialBravaisExploreView(
         }
 
         // Off-screen docked vertical quick-nav pills mounted OUTSIDE the tile pointerInput Box so taps never leak through.
-        if (expandedTile != null) {
+        val offscreenSeamTitle = expandedTile?.title ?: if (isArtistMode) activeArtistProfile?.artistName else null
+        if (offscreenSeamTitle != null) {
             AnimatedVisibility(
                 visible = activeOffscreenSpineSide == OffscreenSpineSide.LEFT,
                 enter = fadeIn(animationSpec = composeTween(180)),
@@ -2388,7 +2961,7 @@ fun SpatialBravaisExploreView(
                     .zOffset { XrZLayers.WALL_CHROME_BARS.dp.toPx() },
             ) {
                 OffscreenSpineQuickNavPill(
-                    title = expandedTile.title,
+                    title = offscreenSeamTitle,
                     pointLeft = true,
                     onClick = recenterCollectionSpine,
                 )
@@ -2403,7 +2976,7 @@ fun SpatialBravaisExploreView(
                     .zOffset { XrZLayers.WALL_CHROME_BARS.dp.toPx() },
             ) {
                 OffscreenSpineQuickNavPill(
-                    title = expandedTile.title,
+                    title = offscreenSeamTitle,
                     pointLeft = false,
                     onClick = recenterCollectionSpine,
                 )
@@ -2425,9 +2998,9 @@ fun SpatialBravaisExploreView(
             label = "bottomChromeEntranceAlpha",
         )
 
-        // Home mode floating top bar + inline search hits strip (pre-mounted at frame 0, pure GPU fade-in).
+        // Home mode floating top bar (pre-mounted at frame 0, pure GPU fade-in; hidden in Collection & Artist Poster views).
         AnimatedVisibility(
-            visible = !isCollectionMode,
+            visible = !isSubWallMode,
             enter = fadeIn(animationSpec = composeTween(220)),
             exit = fadeOut(animationSpec = composeTween(140)),
             modifier = Modifier
@@ -2484,6 +3057,18 @@ fun SpatialBravaisExploreView(
                     onToggleFade = onToggleDisplayMode,
                     onSearchQueryChange = onSearchQueryChange,
                     onSearchSubmit = onSearchSubmit,
+                    onOpenSearchPanel = {
+                        if (state.searchPanel.open && state.searchQuery.isBlank()) {
+                            SpatialPlayerRepository.closeSearchPanel()
+                        } else {
+                            SpatialPlayerRepository.openSearchPanel(
+                                initialQuery = state.searchQuery,
+                                preferredSource = state.currentSource,
+                                autoSubmit = state.searchQuery.isNotBlank(),
+                            )
+                        }
+                    },
+                    searchPanelOpen = state.searchPanel.open,
                     onOpenWebLogin = {
                         queuePopoverOpen = false
                         playlistPickerOpen = false
@@ -2502,24 +3087,80 @@ fun SpatialBravaisExploreView(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                 )
-
-                AnimatedVisibility(
-                    visible = state.searchResults.isNotEmpty(),
-                    enter = fadeIn(animationSpec = composeTween(160)),
-                    exit = fadeOut(animationSpec = composeTween(120)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .zOffset { 2.5.dp.toPx() },
-                ) {
-                    QuickSearchHitsStrip(
-                        results = state.searchResults,
-                        currentTrackId = state.currentTrack?.id,
-                        isPlaying = state.isPlaying,
-                        onPlayTrack = onPlayTrack,
-                        onClearSearch = { onSearchQueryChange("") },
-                    )
-                }
             }
+        }
+
+        // Persistent Spatial Search Side Panel: floats beside the poster wall (Right or Left),
+        // NEVER auto-dismisses on outside taps, wall pans, track playback, or category switches;
+        // closes ONLY when the user explicitly clicks its manual ✕ button.
+        val searchDockAlignment = if (state.searchPanel.dockSide == SpatialSearchDockSide.LEFT) {
+            Alignment.CenterStart
+        } else {
+            Alignment.CenterEnd
+        }
+        val searchAvailableSources = remember(
+            state.enabledSources,
+            state.currentSource,
+            state.qqAccount.loggedIn,
+            state.kugouAccount.loggedIn,
+            state.neteaseAccount.loggedIn,
+            state.subsonicConfig.serverUrl,
+            state.subsonicConfig.username,
+            state.stageState.connected,
+            state.bodianAccount.loggedIn,
+            state.youtubeMusicAccount.loggedIn,
+            state.ytmGuestEnabled,
+            state.fnMusicConfig.connected,
+            state.lxMusicConfig.connected,
+        ) {
+            val visible = filterTopBarVisibleSources(
+                enabledSources = state.enabledSources,
+                qqLoggedIn = state.qqAccount.loggedIn,
+                kugouLoggedIn = state.kugouAccount.loggedIn,
+                neteaseLoggedIn = state.neteaseAccount.loggedIn,
+                subsonicReady = state.subsonicConfig.serverUrl.isNotBlank() && state.subsonicConfig.username.isNotBlank(),
+                bridgeConnected = state.stageState.connected,
+                bodianLoggedIn = state.bodianAccount.loggedIn,
+                ytmReady = state.youtubeMusicAccount.loggedIn || state.ytmGuestEnabled,
+                fnMusicConnected = state.fnMusicConfig.connected,
+                lxMusicReady = state.lxMusicConfig.connected,
+            )
+            (listOf(state.searchPanel.activeSource, state.currentSource) + visible).distinct()
+        }
+        AnimatedVisibility(
+            visible = state.searchPanel.open,
+            enter = fadeIn(animationSpec = composeTween(180)),
+            exit = fadeOut(animationSpec = composeTween(140)),
+            modifier = Modifier
+                .align(searchDockAlignment)
+                .padding(top = 74.dp, bottom = 92.dp, start = 18.dp, end = 18.dp)
+                .zOffset { XrZLayers.WALL_DRAWER.dp.toPx() },
+        ) {
+            SpatialSearchSidePanel(
+                panelState = state.searchPanel,
+                availableSources = searchAvailableSources,
+                currentTrackId = state.currentTrack?.id,
+                isPlaying = state.isPlaying,
+                onQueryChange = { SpatialPlayerRepository.updateSearchPanelQuery(it) },
+                onSubmit = { SpatialPlayerRepository.submitSearchPanel(loadMore = false) },
+                onSelectSource = { SpatialPlayerRepository.selectSearchPanelSource(it) },
+                onSelectKind = { SpatialPlayerRepository.selectSearchPanelKind(it) },
+                onPlayTrack = { track ->
+                    SpatialPlayerRepository.playTrack(track, autoStart = true, morphToStage = false)
+                },
+                onEnqueueTrack = { track ->
+                    SpatialPlayerRepository.appendTracksToQueue(listOf(track), track.title)
+                },
+                onOpenArtist = { artistName, source ->
+                    SpatialPlayerRepository.openArtistHotSongs(artistName = artistName, preferredSource = source)
+                },
+                onOpenCollection = { tile ->
+                    onOpenTile(tile)
+                },
+                onLoadMore = { SpatialPlayerRepository.submitSearchPanel(loadMore = true) },
+                onToggleDockSide = { SpatialPlayerRepository.toggleSearchPanelDockSide() },
+                onClose = { SpatialPlayerRepository.closeSearchPanel() },
+            )
         }
 
         // Floating playback queue popover strictly above chrome bars & flat wall
@@ -2618,7 +3259,7 @@ fun SpatialBravaisExploreView(
                 },
         ) {
             BravaisBottomChromeRow(
-                isCollectionMode = isCollectionMode,
+                isCollectionMode = isSubWallMode,
                 trackTitle = state.currentTrack?.title ?: "Folia Space",
                 trackArtist = state.currentTrack?.artist.orEmpty(),
                 trackAlbum = state.currentTrack?.album.orEmpty(),
@@ -2640,7 +3281,13 @@ fun SpatialBravaisExploreView(
                 fadeEnabled = fadeEnabled,
                 activeLyricSnippet = activeLyricSnippet,
                 telemetryFlow = telemetryFlow,
-                onCloseExpandedTile = onCloseExpandedTile,
+                onCloseExpandedTile = {
+                    if (isArtistMode) {
+                        SpatialPlayerRepository.closeArtistProfile()
+                    } else {
+                        onCloseExpandedTile()
+                    }
+                },
                 onTogglePlayPause = onTogglePlayPause,
                 onPrevTrack = onPrevTrack,
                 onNextTrack = onNextTrack,
@@ -2958,32 +3605,143 @@ internal fun computeTileHorizontalFadeSpan(
 internal fun buildHorizontalFadeStopPositions(span: HorizontalFadeSpan): FloatArray {
     val range = (span.maxScreenX - span.minScreenX).coerceAtLeast(1f)
     val raw = mutableListOf(0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f)
-    val criticalXs = floatArrayOf(
-        span.edgeLeftPx,
-        span.edgeLeftPx + span.fadeWidthPx * 0.25f,
-        span.edgeLeftPx + span.fadeWidthPx * 0.50f,
-        span.edgeLeftPx + span.fadeWidthPx * 0.75f,
-        span.edgeLeftPx + span.fadeWidthPx,
-        span.edgeRightPx - span.fadeWidthPx,
-        span.edgeRightPx - span.fadeWidthPx * 0.75f,
-        span.edgeRightPx - span.fadeWidthPx * 0.50f,
-        span.edgeRightPx - span.fadeWidthPx * 0.25f,
-        span.edgeRightPx,
-    )
+    val criticalXs = if (span.fadeWidthPx <= 0.5f) {
+        // Hard-edge CLASSIC_RECT cut: tight 1px step pair right at left/right wall boundaries
+        // so tilted & Z-lifted leaves clip crisply to the exact wall edge without premature pop-out.
+        floatArrayOf(
+            span.edgeLeftPx - 0.5f,
+            span.edgeLeftPx + 0.5f,
+            span.edgeRightPx - 0.5f,
+            span.edgeRightPx + 0.5f,
+        )
+    } else {
+        floatArrayOf(
+            span.edgeLeftPx,
+            span.edgeLeftPx + span.fadeWidthPx * 0.25f,
+            span.edgeLeftPx + span.fadeWidthPx * 0.50f,
+            span.edgeLeftPx + span.fadeWidthPx * 0.75f,
+            span.edgeLeftPx + span.fadeWidthPx,
+            span.edgeRightPx - span.fadeWidthPx,
+            span.edgeRightPx - span.fadeWidthPx * 0.75f,
+            span.edgeRightPx - span.fadeWidthPx * 0.50f,
+            span.edgeRightPx - span.fadeWidthPx * 0.25f,
+            span.edgeRightPx,
+        )
+    }
     for (cx in criticalXs) {
         val u = (cx - span.minScreenX) / range
-        if (u > 0.001f && u < 0.999f) {
+        if (u > 0.0005f && u < 0.9995f) {
             raw.add(u)
         }
     }
     raw.sort()
     val dedup = mutableListOf<Float>()
     for (u in raw) {
-        if (dedup.isEmpty() || u - dedup.last() > 0.0005f) {
+        if (dedup.isEmpty() || u - dedup.last() > 0.0002f) {
             dedup.add(u)
         }
     }
     return dedup.toFloatArray()
+}
+
+internal const val WALL_PERSPECTIVE_EYE_DISTANCE_DP = 1280f
+
+/**
+ * Compensates 3D perspective expansion for XR-lifted leaves (`z > WALL_BASE`) so their per-pixel
+ * horizontal wall-edge cut / feather band projects visually flush with normal wall posters behind them.
+ */
+internal fun computePerspectiveAlignedEdgeX(
+    borderScreenXPx: Float,
+    pivotXPx: Float,
+    leafTotalZDp: Float,
+    wallRefZDp: Float = XrZLayers.WALL_BASE,
+    eyeDistanceDp: Float = WALL_PERSPECTIVE_EYE_DISTANCE_DP,
+): Float {
+    val dz = leafTotalZDp - wallRefZDp
+    if (abs(dz) < 0.05f || eyeDistanceDp <= leafTotalZDp + 10f) return borderScreenXPx
+    val ratio = ((eyeDistanceDp - leafTotalZDp) / (eyeDistanceDp - wallRefZDp)).coerceIn(0.85f, 1.05f)
+    return pivotXPx + (borderScreenXPx - pivotXPx) * ratio
+}
+
+internal fun interface SeamLeafFadeSpanResolver {
+    fun resolve(
+        leafOffsetInSeamPx: IntOffset,
+        leafSizePx: IntSize,
+        leafTotalZDp: Float,
+    ): CombinedTileFadeSpan
+}
+
+private class SeamLeafGeometryRef {
+    var offsetPx: IntOffset = IntOffset.Zero
+    var sizePx: IntSize = IntSize(1, 1)
+}
+
+/**
+ * Reusable true-3D stereo floating leaf container for Collection Spine & Artist Poster elements
+ * (titles, Top-3 bold keywords, and discrete bordered/pill buttons).
+ *
+ * - Sits OUTSIDE any parent `CompositingStrategy.Offscreen` layer so `zOffset` delivers real XR
+ *   binocular parallax on PICO OS 6.
+ * - Applies per-leaf perspective-aligned `optimizedEdgeFadeMask` ONLY when this specific leaf enters
+ *   the wall's left/right boundary (zero FBO overhead in interior; smooth 240dp feather in borderless
+ *   mode and razor-sharp 1px cut in classic rect mode, flush with normal posters!).
+ * - Keeps optional [groundShadow] resting down on the seam plane (`z = 0.dp`) while [content]
+ *   (including its native `.clickable` & `.spatialHoverEffect`) floats forward at `+liftDp`!
+ */
+@Composable
+internal fun SeamStereoFloatingBox(
+    seamRootCoordsProvider: () -> androidx.compose.ui.layout.LayoutCoordinates?,
+    leafFadeResolver: SeamLeafFadeSpanResolver?,
+    liftDpProvider: () -> Float,
+    baseZDp: Float = XrZLayers.WALL_COLLECTION_SPINE,
+    expandFadeRectPx: Float = 0f,
+    modifier: Modifier = Modifier,
+    groundShadow: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    val geomRef = remember { SeamLeafGeometryRef() }
+    val groundSpanProvider: (() -> CombinedTileFadeSpan)? = remember(leafFadeResolver, baseZDp) {
+        if (leafFadeResolver == null) {
+            null
+        } else {
+            { leafFadeResolver.resolve(geomRef.offsetPx, geomRef.sizePx, baseZDp) }
+        }
+    }
+    val liftedSpanProvider: (() -> CombinedTileFadeSpan)? = remember(leafFadeResolver, baseZDp, liftDpProvider) {
+        if (leafFadeResolver == null) {
+            null
+        } else {
+            { leafFadeResolver.resolve(geomRef.offsetPx, geomRef.sizePx, baseZDp + liftDpProvider()) }
+        }
+    }
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val root = seamRootCoordsProvider()
+            if (root != null && root.isAttached && coords.isAttached) {
+                val pos = root.localPositionOf(coords, Offset.Zero)
+                geomRef.offsetPx = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
+                geomRef.sizePx = IntSize(
+                    width = coords.size.width.coerceAtLeast(1),
+                    height = coords.size.height.coerceAtLeast(1),
+                )
+            }
+        },
+    ) {
+        if (groundShadow != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .optimizedEdgeFadeMask(groundSpanProvider, expandRectPx = expandFadeRectPx),
+                content = groundShadow,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .zOffset { liftDpProvider().dp.toPx() }
+                .optimizedEdgeFadeMask(liftedSpanProvider, expandRectPx = expandFadeRectPx),
+            content = content,
+        )
+    }
 }
 
 internal fun computeVerticalEdgeFadeAlpha(

@@ -74,19 +74,29 @@
 
   var DEFAULT_PERF_PROFILE = {
     mode: 'balanced',
-    dprScale: 1.0,
+    dprScale: 0.90,
     renderQuality: 'balanced',
-    maxFps: 60,
-    shadowBlurScale: 0.60,
-    disableWebGlAntialias: false,
+    maxFps: 45,
+    shadowBlurScale: 0.55,
+    disableWebGlAntialias: true,
     simplifyCssFilters: false,
   };
 
   var currentPerfProfile = Object.assign({}, DEFAULT_PERF_PROFILE);
-  var activePerfSig = 'balanced|1|balanced|60|0.6|false|false';
+  var activePerfSig = 'balanced|0.9|balanced|45|0.55|true|false';
   var activeModMaxDpr = null;
   var modExecutionDepth = 0;
   var lastModFrameTs = 0;
+
+  function enterModExec() {
+    modExecutionDepth++;
+    try { window.__foliumModExecDepth = modExecutionDepth; } catch (e) {}
+  }
+
+  function leaveModExec() {
+    modExecutionDepth = Math.max(0, modExecutionDepth - 1);
+    try { window.__foliumModExecDepth = modExecutionDepth; } catch (e) {}
+  }
 
   function normalizePerfProfile(raw) {
     if (!raw || typeof raw !== 'object') return Object.assign({}, DEFAULT_PERF_PROFILE);
@@ -124,10 +134,17 @@
     return false;
   }
 
+  function parseOptionalDprCap(raw) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    var n = Number(raw);
+    if (!isFinite(n) || n <= 0) return null;
+    return Math.max(0.5, Math.min(2.0, n));
+  }
+
   function computeEffectiveModDpr(maxDprOverride) {
     var base = currentPerfProfile.dprScale;
-    var cap = Number(maxDprOverride);
-    if (isFinite(cap) && cap >= 0.5 && cap <= 2.0) {
+    var cap = parseOptionalDprCap(maxDprOverride);
+    if (cap !== null) {
       return Math.min(base, cap);
     }
     return base;
@@ -135,9 +152,7 @@
 
   function syncModDprOverride(wantModActive, maxDprOverride) {
     try {
-      activeModMaxDpr = wantModActive && isFinite(Number(maxDprOverride))
-        ? Math.max(0.5, Math.min(2.0, Number(maxDprOverride)))
-        : null;
+      activeModMaxDpr = wantModActive ? parseOptionalDprCap(maxDprOverride) : null;
       window.__foliaModPerfDpr = wantModActive ? computeEffectiveModDpr(activeModMaxDpr) : null;
     } catch (e) {}
   }
@@ -164,6 +179,9 @@
           nextAttrs = Object.assign({}, attrs || {}, { antialias: false, powerPreference: 'default' });
         }
         var ctx = origGetContext.call(this, type, nextAttrs);
+        if (ctx && (kind === 'webgl' || kind === 'webgl2' || kind === 'experimental-webgl')) {
+          try { ctx.__foliumModGl = true; } catch (e) {}
+        }
         if (ctx && kind === '2d' && shadowBlurDesc && typeof shadowBlurDesc.set === 'function' && !ctx.__foliumShadowHooked) {
           try {
             ctx.__foliumShadowHooked = true;
@@ -185,6 +203,23 @@
         }
         return ctx;
       };
+
+      // Clamp WebGL2 offscreen multisample FBOs (e.g. Three.js WebGLRenderTarget { samples: 4 })
+      // for community mods when disableWebGlAntialias is enabled, eliminating expensive Adreno MSAA resolves.
+      var gl2Proto = typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext.prototype : null;
+      if (gl2Proto && typeof gl2Proto.renderbufferStorageMultisample === 'function' && !gl2Proto.__foliumMsaaHooked) {
+        gl2Proto.__foliumMsaaHooked = true;
+        var origRbsm = gl2Proto.renderbufferStorageMultisample;
+        gl2Proto.renderbufferStorageMultisample = function (target, samples, internalformat, width, height) {
+          if ((modExecutionDepth > 0 || this.__foliumModGl) && currentPerfProfile.disableWebGlAntialias && samples > 0) {
+            if (typeof this.renderbufferStorage === 'function') {
+              return this.renderbufferStorage(target, internalformat, width, height);
+            }
+            return origRbsm.call(this, target, 0, internalformat, width, height);
+          }
+          return origRbsm.apply(this, arguments);
+        };
+      }
     } catch (e) {}
   })();
 
@@ -200,7 +235,7 @@
     var dpr = isEmu ? Math.min(1.0, baseDpr) : baseDpr;
     var dprLiteral = Number(dpr.toFixed(3));
     var disableAA = !!p.disableWebGlAntialias;
-    var simplifyCss = !!p.simplifyCssFilters;
+    var cssTier = p.simplifyCssFilters ? 2 : (p.mode === 'balanced' ? 1 : 0);
     var blurScale = Number(p.shadowBlurScale.toFixed(3));
     var maxFps = Math.max(0, Math.round(p.maxFps || 0));
 
@@ -211,15 +246,20 @@
       'try{Object.defineProperty(window,"devicePixelRatio",{configurable:false,enumerable:true,get:function(){return ' +
         dprLiteral + ';}});}catch(e){}'
     );
-    if (simplifyCss) {
-      // Lightweight CSS filter optimizer for heavy DOM+WebGL community mods (e.g. Prism Euphoria):
-      // caps expensive animated full-screen blur(46px) -> blur(8px), removes per-glyph blur(9px)
-      // transitions, trims giant 80px text-shadows, and disables backdrop-filter in PERFORMANCE mode.
+    parts.push(
+      'try{console.info("[FoliumPerf] iframe mode=' + p.mode + ' dpr=" + window.devicePixelRatio + " msaaOff=' + disableAA + ' cssTier=' + cssTier + ' maxFps=' + maxFps + '");}catch(e){}'
+    );
+    if (cssTier > 0) {
+      // 2-tier CSS filter/shadow optimizer for heavy DOM+WebGL sandboxed community mods (e.g. Prism Euphoria):
+      // Tier 2 (PERFORMANCE): strips <=12px per-glyph blurs & blur transitions, caps full-screen blur(46px)->blur(6px),
+      //   caps all text-shadow blur radii >10px->8px (matching Chromium rgba(...) Xpx Ypx Bpx serialization), kills backdrop-filter/will-change.
+      // Tier 1 (BALANCED): caps massive full-screen blur(>22px)->blur(14px) and giant text-shadow blur(>26px)->18px.
       parts.push(
         'try{' +
+          'var tier=' + cssTier + ';' +
           'function tuneCss(){' +
             'try{' +
-              'if(!document.getElementById("__foliumPerfStyle")){' +
+              'if(tier>=2&&!document.getElementById("__foliumPerfStyle")){' +
                 'var st=document.createElement("style");st.id="__foliumPerfStyle";' +
                 'st.textContent="*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;will-change:auto!important;}";' +
                 '(document.head||document.documentElement).appendChild(st);' +
@@ -232,20 +272,34 @@
                   'var r=rules[ri];if(!r||!r.style)continue;' +
                   'var fl=r.style.filter;' +
                   'if(fl&&fl.indexOf("blur(")!==-1){' +
-                    'var sel=String(r.selectorText||"");' +
-                    'if(sel.indexOf(".ch")!==-1||sel.indexOf("span")!==-1){r.style.filter="none";}' +
-                    'else{r.style.filter=fl.replace(/blur\\((\\d+(?:\\.\\d+)?)px\\)/gi,function(m,n){var v=parseFloat(n);return v>10?"blur(8px)":m;});}' +
+                    'if(tier>=2){' +
+                      'var nf=fl.replace(/blur\\((\\d+(?:\\.\\d+)?)px\\)/gi,function(m,n){var v=parseFloat(n);return v<=12?"blur(0px)":"blur(6px)";});' +
+                      'r.style.filter=(nf.replace(/\\s+/g,"")==="blur(0px)")?"none":nf;' +
+                    '}else{' +
+                      'r.style.filter=fl.replace(/blur\\((\\d+(?:\\.\\d+)?)px\\)/gi,function(m,n){var v=parseFloat(n);return v>22?"blur(14px)":m;});' +
+                    '}' +
+                  '}' +
+                  'if(tier>=2){' +
+                    'var tr=r.style.transition;' +
+                    'if(tr&&tr.indexOf("filter")!==-1){' +
+                      'var kept=tr.split(",").filter(function(seg){return seg.indexOf("filter")===-1;}).join(",");' +
+                      'r.style.transition=kept||"none";' +
+                    '}' +
+                    'var wc=r.style.willChange;' +
+                    'if(wc&&wc!=="auto"){r.style.willChange="auto";}' +
                   '}' +
                   'var ts=r.style.textShadow;' +
                   'if(ts&&ts!=="none"){' +
-                    'r.style.textShadow=ts.replace(/(\\d+(?:\\.\\d+)?)px\\s+(\\d+(?:\\.\\d+)?)px\\s+(\\d+(?:\\.\\d+)?)px/gi,function(m,x,y,b){var bv=parseFloat(b);return bv>14?(x+"px "+y+"px 12px"):m;});' +
+                    'var maxB=tier>=2?10:26,capB=tier>=2?8:18;' +
+                    'r.style.textShadow=ts.replace(/(-?\\d+(?:\\.\\d+)?)px\\s+(-?\\d+(?:\\.\\d+)?)px\\s+(\\d+(?:\\.\\d+)?)px/gi,function(m,x,y,b){var bv=parseFloat(b);return bv>maxB?(x+"px "+y+"px "+capB+"px"):m;});' +
                   '}' +
                 '}' +
               '}' +
             '}catch(e){}' +
           '}' +
           'if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",tuneCss,{once:true});}else{tuneCss();}' +
-          'setTimeout(tuneCss,180);' +
+          'window.addEventListener("load",tuneCss,{once:true});' +
+          'setTimeout(tuneCss,180);setTimeout(tuneCss,850);' +
         '}catch(e){}'
       );
     }
@@ -281,6 +335,13 @@
                 '}catch(e){}' +
               '}' +
               'return ctx;' +
+            '};' +
+          '}' +
+          'if(dAA&&typeof WebGL2RenderingContext!=="undefined"&&WebGL2RenderingContext.prototype&&typeof WebGL2RenderingContext.prototype.renderbufferStorageMultisample==="function"){' +
+            'var oRbsm=WebGL2RenderingContext.prototype.renderbufferStorageMultisample;' +
+            'WebGL2RenderingContext.prototype.renderbufferStorageMultisample=function(t,s,f,w,h){' +
+              'if(s>0){if(typeof this.renderbufferStorage==="function")return this.renderbufferStorage(t,f,w,h);return oRbsm.call(this,t,0,f,w,h);}' +
+              'return oRbsm.apply(this,arguments);' +
             '};' +
           '}' +
         '}catch(e){}'
@@ -826,10 +887,8 @@
     var fsMeta = (def && def.foliaSpace) || null;
     var isComp = isCompanionHostWindow();
     var effHostBg = resolveEffectiveHostBackground(def);
-    var maxDpr = fsMeta && isFinite(Number(fsMeta.maxDpr))
-      ? Math.max(0.5, Math.min(2.0, Number(fsMeta.maxDpr)))
-      : null;
-    var safeMarginPct = fsMeta && isFinite(Number(fsMeta.safeMarginPct))
+    var maxDpr = fsMeta ? parseOptionalDprCap(fsMeta.maxDpr) : null;
+    var safeMarginPct = fsMeta && fsMeta.safeMarginPct !== null && fsMeta.safeMarginPct !== undefined && fsMeta.safeMarginPct !== '' && isFinite(Number(fsMeta.safeMarginPct))
       ? Math.max(0, Math.min(20, Math.round(Number(fsMeta.safeMarginPct))))
       : 8;
     return Object.freeze({
@@ -859,11 +918,11 @@
 
     function safeCall(fn, arg) {
       if (ended) return;
-      modExecutionDepth++;
+      enterModExec();
       try { fn(arg); } catch (err) {
         console.error('[FoliumRuntime] ' + modId + ' (' + where + ') error:', err);
       } finally {
-        modExecutionDepth--;
+        leaveModExec();
       }
     }
 
@@ -991,8 +1050,15 @@
 
     var returnedDispose = null;
     var targetMountFn = typeof mountFnOverride === 'function' ? mountFnOverride : def.mount;
-    modExecutionDepth++;
+    enterModExec();
     try {
+      console.info(
+        '[FoliumPerf] mount ' + where +
+          ' mode=' + currentPerfProfile.mode +
+          ' dpr=' + window.devicePixelRatio +
+          ' maxFps=' + currentPerfProfile.maxFps +
+          ' msaaOff=' + currentPerfProfile.disableWebGlAntialias
+      );
       var res = targetMountFn(mountRoot, ctx);
       if (typeof res === 'function') returnedDispose = res;
       else if (res && typeof res.then === 'function') {
@@ -1006,7 +1072,7 @@
     } catch (err) {
       handleMountFailure(err);
     } finally {
-      modExecutionDepth--;
+      leaveModExec();
     }
 
     return {
@@ -1119,12 +1185,8 @@
     var bgDef = wantBgId ? registry.backgrounds[wantBgId] : null;
 
     var activeMaxDpr = null;
-    var vizMaxDpr = vizDef && vizDef.foliaSpace && isFinite(Number(vizDef.foliaSpace.maxDpr))
-      ? Number(vizDef.foliaSpace.maxDpr)
-      : null;
-    var bgMaxDpr = bgDef && bgDef.foliaSpace && isFinite(Number(bgDef.foliaSpace.maxDpr))
-      ? Number(bgDef.foliaSpace.maxDpr)
-      : null;
+    var vizMaxDpr = vizDef && vizDef.foliaSpace ? parseOptionalDprCap(vizDef.foliaSpace.maxDpr) : null;
+    var bgMaxDpr = bgDef && bgDef.foliaSpace ? parseOptionalDprCap(bgDef.foliaSpace.maxDpr) : null;
     if (vizMaxDpr !== null && bgMaxDpr !== null) activeMaxDpr = Math.min(vizMaxDpr, bgMaxDpr);
     else if (vizMaxDpr !== null) activeMaxDpr = vizMaxDpr;
     else if (bgMaxDpr !== null) activeMaxDpr = bgMaxDpr;

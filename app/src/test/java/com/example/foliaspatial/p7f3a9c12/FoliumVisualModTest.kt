@@ -209,12 +209,52 @@ class FoliumVisualModTest {
             )
             val perf = json.getJSONObject("perfProfile")
             assertEquals("performance", perf.getString("mode"))
-            assertEquals(0.60, perf.getDouble("dprScale"), 1e-4)
+            assertEquals(0.55, perf.getDouble("dprScale"), 1e-4)
             assertEquals("low", perf.getString("renderQuality"))
-            assertEquals(36, perf.getInt("maxFps"))
-            assertEquals(0.30, perf.getDouble("shadowBlurScale"), 1e-4)
+            assertEquals(30, perf.getInt("maxFps"))
+            assertEquals(0.25, perf.getDouble("shadowBlurScale"), 1e-4)
             assertTrue(perf.getBoolean("disableWebGlAntialias"))
             assertTrue(perf.getBoolean("simplifyCssFilters"))
+
+            val balJson = JSONObject(
+                store.buildBootstrapJson(
+                    visualModsEnabled = true,
+                    activeModVizId = null,
+                    activeModBgId = "mod:particles3d:stage",
+                    perfMode = FoliumModPerformanceMode.BALANCED,
+                ),
+            )
+            val balPerf = balJson.getJSONObject("perfProfile")
+            assertEquals("balanced", balPerf.getString("mode"))
+            assertEquals(0.90, balPerf.getDouble("dprScale"), 1e-4)
+            assertEquals(45, balPerf.getInt("maxFps"))
+            assertTrue(balPerf.getBoolean("disableWebGlAntialias"))
+
+            val crispPerf = JSONObject(
+                store.buildBootstrapJson(
+                    visualModsEnabled = true,
+                    activeModVizId = "mod:demo:viz",
+                    activeModBgId = null,
+                    perfMode = FoliumModPerformanceMode.CRISP,
+                ),
+            ).getJSONObject("perfProfile")
+            assertEquals(1.35, crispPerf.getDouble("dprScale"), 1e-4)
+            assertEquals(60, crispPerf.getInt("maxFps"))
+            assertFalse(crispPerf.getBoolean("disableWebGlAntialias"))
+
+            val bridgeJs = File("src/main/assets/folia/folia-spatial-bridge.js").readText()
+            val runtimeJs = File("src/main/assets/folia/folium-stage-runtime.js").readText()
+            assertTrue(
+                "Bridge DPR getter must apply mod perf DPR during background-mod execution",
+                bridgeJs.contains("window.__foliumModExecDepth > 0"),
+            )
+            assertTrue(
+                "Stage runtime must sync __foliumModExecDepth, clamp WebGL2 multisample FBOs, and guard null maxDpr against Number(null)===0",
+                runtimeJs.contains("window.__foliumModExecDepth") &&
+                    runtimeJs.contains("renderbufferStorageMultisample") &&
+                    runtimeJs.contains("parseOptionalDprCap") &&
+                    !runtimeJs.contains("isFinite(Number(maxDprOverride))"),
+            )
         } finally {
             dir.deleteRecursively()
         }

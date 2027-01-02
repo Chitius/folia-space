@@ -14,6 +14,7 @@ import android.util.Log
 import com.example.foliaspatial.p7f3a9c12.audio.ProceduralDemoAudioGenerator
 import com.example.foliaspatial.p7f3a9c12.audio.RealAudioFftAnalyzer
 import com.example.foliaspatial.p7f3a9c12.audio.SpatialAudioFxController
+import com.example.foliaspatial.p7f3a9c12.model.ArtistProfileData
 import com.example.foliaspatial.p7f3a9c12.model.AudioEffectChainParams
 import com.example.foliaspatial.p7f3a9c12.model.AudioEffectParamId
 import com.example.foliaspatial.p7f3a9c12.model.AudioEqCustomSlot
@@ -24,6 +25,10 @@ import com.example.foliaspatial.p7f3a9c12.model.EQ_BAND_FREQUENCIES_HZ
 import com.example.foliaspatial.p7f3a9c12.model.FoliaStageSceneMode
 import com.example.foliaspatial.p7f3a9c12.model.MonetDescriptionMode
 import com.example.foliaspatial.p7f3a9c12.model.SongNoteRecord
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchDockSide
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchKind
+import com.example.foliaspatial.p7f3a9c12.model.SpatialSearchPanelState
+import com.example.foliaspatial.p7f3a9c12.lyrics.LyricCandidateMatcher
 import com.example.foliaspatial.p7f3a9c12.lyrics.LyricParser
 import com.example.foliaspatial.p7f3a9c12.lyrics.LyricSanitizer
 import com.example.foliaspatial.p7f3a9c12.ai.AiThemeApiClient
@@ -98,6 +103,7 @@ import com.example.foliaspatial.p7f3a9c12.model.TuneCharacterPreset
 import com.example.foliaspatial.p7f3a9c12.model.TuneScenePreset
 import com.example.foliaspatial.p7f3a9c12.platform.LaunchModeBus
 import com.example.foliaspatial.p7f3a9c12.sources.AmllLyricClient
+import com.example.foliaspatial.p7f3a9c12.sources.ArtistProfileFetcher
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaHttpClients
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaSourcePluginRegistry
 import com.example.foliaspatial.p7f3a9c12.sources.FoliaStageBridgeClient
@@ -186,7 +192,6 @@ object SpatialPlayerRepository {
     private const val TAG = "FoliaPlayerRepo"
 
     private const val EMPTY_BANNER_LIKED = "暂无喜欢的音乐"
-    private const val EMPTY_BANNER_PINNED = "暂无已钉或自建歌单"
     private const val EMPTY_BANNER_RECENT = "暂无最近播放记录"
     private const val EMPTY_BANNER_LOCAL = "暂无本地音乐，可将音频放入 Music/FoliaSpace"
     private const val EMPTY_BANNER_PC_DISCONNECTED = "未连接 PC 端，请在「设置 → 联动与自托管」中配置"
@@ -250,6 +255,7 @@ object SpatialPlayerRepository {
 
     private var exploreLoadJob: Job? = null
     private var expandedTileJob: Job? = null
+    private var artistProfileJob: Job? = null
     private var audioResolveJob: Job? = null
     private var qrPollJob: Job? = null
     private var bannerAutoClearJob: Job? = null
@@ -327,7 +333,6 @@ object SpatialPlayerRepository {
                 anonymousLyricFallbackEnabled = registry.isAnonymousLyricFallbackEnabled(),
                 likedTracks = library.getLikedTracks(),
                 likedTrackIds = library.getLikedTrackIds(),
-                pinnedTiles = library.getPinnedTiles(),
                 customPlaylists = library.getCustomPlaylists(),
                 recentTracks = library.getRecentTracks(),
                 songNotes = library.getAllSongNotesMap(),
@@ -410,7 +415,6 @@ object SpatialPlayerRepository {
             s.copy(
                 likedTracks = library.getLikedTracks(),
                 likedTrackIds = library.getLikedTrackIds(),
-                pinnedTiles = library.getPinnedTiles(),
                 customPlaylists = playlists,
                 recentTracks = library.getRecentTracks(),
                 songNotes = library.getAllSongNotesMap(),
@@ -1040,25 +1044,6 @@ object SpatialPlayerRepository {
         }
     }
 
-    fun pinTileToDesk(tile: PlaylistTile?) {
-        if (tile == null) return
-        val library = libraryPersistence ?: return
-        val enrichedTile = if (tile.preloadedTracks.isEmpty() && _state.value.expandedTile?.id == tile.id) {
-            tile.copy(preloadedTracks = _state.value.expandedTileTracks)
-        } else {
-            tile
-        }
-        val nowPinned = library.togglePinTile(enrichedTile)
-        syncLibraryStateToUi()
-        showTransientBanner(
-            if (nowPinned) "★ 已钉在「已钉歌单」：${tile.title}"
-            else "已取消钉选：${tile.title}",
-        )
-        if (_state.value.exploreCategory == ExploreCategory.PINNED) {
-            loadExploreWall(_state.value.currentSource, ExploreCategory.PINNED)
-        }
-    }
-
     // --- Wall & Stage Display Controls ---
 
     fun onAudioVisualizerPermissionGranted() {
@@ -1370,6 +1355,8 @@ object SpatialPlayerRepository {
     fun selectExploreCategory(category: ExploreCategory) {
         searchJob?.cancel()
         searchJob = null
+        artistProfileJob?.cancel()
+        artistProfileJob = null
         preSearchExploreSnapshot = null
         val src = _state.value.currentSource
         _state.update {
@@ -1377,6 +1364,10 @@ object SpatialPlayerRepository {
                 exploreCategory = category,
                 expandedTile = null,
                 expandedTileTracks = emptyList(),
+                activeArtistProfile = null,
+                isLoadingArtistProfile = false,
+                artistAlbumFilterQuery = "",
+                artistShowingAllSongs = false,
                 searchQuery = "",
                 searchResults = emptyList(),
                 isSearching = false,
@@ -1405,6 +1396,8 @@ object SpatialPlayerRepository {
     fun selectSource(source: MusicSourceType) {
         searchJob?.cancel()
         searchJob = null
+        artistProfileJob?.cancel()
+        artistProfileJob = null
         preSearchExploreSnapshot = null
         val list = when (source) {
             MusicSourceType.NETEASE_CLOUD -> neteaseTracks
@@ -1419,7 +1412,7 @@ object SpatialPlayerRepository {
             MusicSourceType.NAVIDROME_SUBSONIC -> subsonicTracks
             MusicSourceType.LOCAL_DEVICE -> localTracks
         }
-        val resetCat = if (_state.value.exploreCategory in listOf(ExploreCategory.LIKED, ExploreCategory.PINNED, ExploreCategory.RECENT)) {
+        val resetCat = if (_state.value.exploreCategory in listOf(ExploreCategory.LIKED, ExploreCategory.RECENT)) {
             ExploreCategory.RECOMMEND
         } else {
             _state.value.exploreCategory
@@ -1437,6 +1430,10 @@ object SpatialPlayerRepository {
                     searchResults = emptyList(),
                     expandedTile = null,
                     expandedTileTracks = emptyList(),
+                    activeArtistProfile = null,
+                    isLoadingArtistProfile = false,
+                    artistAlbumFilterQuery = "",
+                    artistShowingAllSongs = false,
                     exploreEmptyNotice = null,
                 ),
             )
@@ -1453,7 +1450,6 @@ object SpatialPlayerRepository {
         category: ExploreCategory,
     ): String = when (category) {
         ExploreCategory.LIKED -> EMPTY_BANNER_LIKED
-        ExploreCategory.PINNED -> EMPTY_BANNER_PINNED
         ExploreCategory.RECENT -> EMPTY_BANNER_RECENT
         else -> when (source) {
             MusicSourceType.LOCAL_DEVICE -> EMPTY_BANNER_LOCAL
@@ -1576,20 +1572,6 @@ object SpatialPlayerRepository {
                                 tracks = liked,
                                 isLoadingExplore = false,
                                 exploreEmptyNotice = if (tiles.isEmpty()) EMPTY_BANNER_LIKED else null,
-                            ),
-                        )
-                    }
-                    return@launch
-                }
-                ExploreCategory.PINNED -> {
-                    val customTiles = libraryPersistence?.getCustomPlaylists().orEmpty().map { it.toPlaylistTile() }
-                    val pinned = customTiles + libraryPersistence?.getPinnedTiles().orEmpty()
-                    _state.update {
-                        recomputeStatusBanner(
-                            it.copy(
-                                exploreTiles = pinned,
-                                isLoadingExplore = false,
-                                exploreEmptyNotice = if (pinned.isEmpty()) EMPTY_BANNER_PINNED else null,
                             ),
                         )
                     }
@@ -1773,7 +1755,7 @@ object SpatialPlayerRepository {
     fun openPlaylistTile(tile: PlaylistTile) {
         val ctx = appContext ?: return
         expandedTileJob?.cancel()
-        if (tile.preloadedTracks.size == 1) {
+        if (!tile.isAlbumCollection() && tile.preloadedTracks.size == 1) {
             playTrack(tile.preloadedTracks.first(), autoStart = true, morphToStage = true)
             return
         }
@@ -1789,15 +1771,23 @@ object SpatialPlayerRepository {
             return
         }
         expandedTileJob = scope.launch {
-            val tracksRes = when (tile.sourceType) {
-                MusicSourceType.QQ_MUSIC -> qqClient.fetchPlaylistTracks(ctx, tile.id)
-                MusicSourceType.KUGOU_MUSIC -> kugouClient.openPlaylistTracks(ctx, tile)
-                MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.fetchPlaylistTracks(ctx, tile)
-                MusicSourceType.YOUTUBE_MUSIC -> ytmClient.fetchTileTracks(ctx, tile)
-                MusicSourceType.FN_MUSIC -> fnMusicClient.fetchTileTracks(_state.value.fnMusicConfig, tile)
-                MusicSourceType.LX_MUSIC -> lxCatalogClient.fetchTileTracks(tile)
-                MusicSourceType.NETEASE_CLOUD -> netEaseClient.fetchPlaylistTracks(ctx, tile.id)
-                else -> Result.success(emptyList())
+            val isArtistAlbum = tile.id.startsWith("kg_album_") ||
+                tile.id.startsWith("qq_album_") ||
+                tile.id.startsWith("ncm_album_")
+            val tracksRes = if (isArtistAlbum) {
+                val artistHint = _state.value.activeArtistProfile?.artistName.orEmpty()
+                ArtistProfileFetcher.fetchAlbumTracks(ctx, tile, artistHint)
+            } else {
+                when (tile.sourceType) {
+                    MusicSourceType.QQ_MUSIC -> qqClient.fetchPlaylistTracks(ctx, tile.id)
+                    MusicSourceType.KUGOU_MUSIC -> kugouClient.openPlaylistTracks(ctx, tile)
+                    MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.fetchPlaylistTracks(ctx, tile)
+                    MusicSourceType.YOUTUBE_MUSIC -> ytmClient.fetchTileTracks(ctx, tile)
+                    MusicSourceType.FN_MUSIC -> fnMusicClient.fetchTileTracks(_state.value.fnMusicConfig, tile)
+                    MusicSourceType.LX_MUSIC -> lxCatalogClient.fetchTileTracks(tile)
+                    MusicSourceType.NETEASE_CLOUD -> netEaseClient.fetchPlaylistTracks(ctx, tile.id)
+                    else -> Result.success(emptyList())
+                }
             }
             val list = tracksRes.getOrElse {
                 Log.w(TAG, "Failed to open playlist ${tile.id}: ${it.message}")
@@ -2167,10 +2157,25 @@ object SpatialPlayerRepository {
 
     fun updateSearchQuery(query: String) {
         if (query.isBlank()) {
+            // If the persistent Search Side Panel is open, clear only the text without closing it.
+            if (_state.value.searchPanel.open) {
+                _state.update {
+                    it.copy(
+                        searchQuery = "",
+                        searchPanel = it.searchPanel.copy(query = ""),
+                    )
+                }
+                return
+            }
             clearSearch()
             return
         }
-        _state.update { it.copy(searchQuery = query) }
+        _state.update {
+            it.copy(
+                searchQuery = query,
+                searchPanel = it.searchPanel.copy(query = query),
+            )
+        }
         val src = _state.value.currentSource
         if (src == MusicSourceType.DEMO_SHOWCASE || src == MusicSourceType.LOCAL_DEVICE) {
             val pool = if (src == MusicSourceType.DEMO_SHOWCASE) demoTracks else localTracks
@@ -2183,224 +2188,322 @@ object SpatialPlayerRepository {
         }
     }
 
-    fun performSearch() {
+    fun openSearchPanel(
+        initialQuery: String? = null,
+        preferredSource: MusicSourceType? = null,
+        autoSubmit: Boolean = false,
+    ) {
+        val cur = _state.value
+        val nextQuery = initialQuery ?: cur.searchPanel.query.ifBlank { cur.searchQuery }
+        val nextSource = preferredSource
+            ?: if (cur.searchPanel.open) cur.searchPanel.activeSource else cur.currentSource
+        _state.update {
+            it.copy(
+                searchQuery = nextQuery,
+                searchPanel = it.searchPanel.copy(
+                    open = true,
+                    query = nextQuery,
+                    activeSource = nextSource,
+                ),
+            )
+        }
+        if (autoSubmit && nextQuery.isNotBlank()) {
+            submitSearchPanel(loadMore = false)
+        }
+    }
+
+    fun closeSearchPanel() {
+        searchJob?.cancel()
+        searchJob = null
+        _state.update {
+            it.copy(
+                isSearching = false,
+                searchResults = emptyList(),
+                searchPanel = it.searchPanel.copy(
+                    open = false,
+                    isSearching = false,
+                    isLoadingMore = false,
+                ),
+            )
+        }
+    }
+
+    fun toggleSearchPanelDockSide() {
+        _state.update {
+            val next = if (it.searchPanel.dockSide == SpatialSearchDockSide.RIGHT) {
+                SpatialSearchDockSide.LEFT
+            } else {
+                SpatialSearchDockSide.RIGHT
+            }
+            it.copy(searchPanel = it.searchPanel.copy(dockSide = next))
+        }
+    }
+
+    fun setSearchPanelDockSide(side: SpatialSearchDockSide) {
+        _state.update {
+            it.copy(searchPanel = it.searchPanel.copy(dockSide = side))
+        }
+    }
+
+    fun updateSearchPanelQuery(query: String) {
+        _state.update {
+            it.copy(
+                searchQuery = query,
+                searchPanel = it.searchPanel.copy(query = query),
+            )
+        }
+    }
+
+    fun selectSearchPanelSource(source: MusicSourceType) {
+        val prev = _state.value.searchPanel
+        if (prev.activeSource == source) return
+        val allowedKinds = when (source) {
+            MusicSourceType.LOCAL_DEVICE,
+            MusicSourceType.DEMO_SHOWCASE,
+            MusicSourceType.PC_FOLIA_STAGE,
+            MusicSourceType.NAVIDROME_SUBSONIC,
+            MusicSourceType.FN_MUSIC -> listOf(SpatialSearchKind.SONG, SpatialSearchKind.ALBUM)
+            else -> listOf(SpatialSearchKind.SONG, SpatialSearchKind.ALBUM, SpatialSearchKind.PLAYLIST)
+        }
+        val nextKind = if (prev.activeKind in allowedKinds) prev.activeKind else SpatialSearchKind.SONG
+        _state.update {
+            it.copy(
+                searchPanel = it.searchPanel.copy(
+                    activeSource = source,
+                    activeKind = nextKind,
+                    errorMessage = null,
+                    page = 1,
+                ),
+            )
+        }
+        if (prev.query.isNotBlank() || prev.submittedQuery.isNotBlank()) {
+            submitSearchPanel(loadMore = false)
+        }
+    }
+
+    fun selectSearchPanelKind(kind: SpatialSearchKind) {
+        _state.update {
+            it.copy(searchPanel = it.searchPanel.copy(activeKind = kind))
+        }
+    }
+
+    private fun buildAlbumsFromTracks(source: MusicSourceType, tracks: List<TrackItem>): List<PlaylistTile> {
+        if (tracks.isEmpty()) return emptyList()
+        val grouped = LinkedHashMap<String, MutableList<TrackItem>>()
+        for (t in tracks) {
+            val albumName = t.album.trim().ifBlank { t.title.trim() }
+            if (albumName.isEmpty()) continue
+            val key = "${albumName.lowercase()}::${t.artist.trim().lowercase()}"
+            grouped.getOrPut(key) { mutableListOf() }.add(t)
+        }
+        return grouped.values.take(24).mapIndexed { idx, group ->
+            val lead = group.first()
+            val albumTitle = lead.album.trim().ifBlank { lead.title.trim() }
+            PlaylistTile(
+                id = "album_${source.name}_${albumTitle.hashCode()}_$idx",
+                sourceType = source,
+                title = albumTitle,
+                subtitle = lead.artist.ifBlank { source.shortLabel },
+                coverUrl = group.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) },
+                trackCount = group.size,
+                accentColorHex = lead.paletteHint.accentHex,
+                isAlbum = true,
+                albumArtist = lead.artist,
+                preloadedTracks = group.toList(),
+            )
+        }
+    }
+
+    fun submitSearchPanel(loadMore: Boolean = false) {
         searchJob?.cancel()
         searchJob = null
         val cur = _state.value
-        val q = cur.searchQuery.trim()
-        val capturedSource = cur.currentSource
-        val ctx = appContext
+        val panel = cur.searchPanel
+        val q = (if (loadMore) panel.submittedQuery else panel.query.ifBlank { cur.searchQuery }).trim()
         if (q.isEmpty()) {
-            clearSearch()
+            _state.update {
+                it.copy(
+                    searchPanel = it.searchPanel.copy(
+                        open = true,
+                        submittedQuery = "",
+                        songs = emptyList(),
+                        albums = emptyList(),
+                        playlists = emptyList(),
+                        totalCount = null,
+                        hasMore = false,
+                        isSearching = false,
+                        isLoadingMore = false,
+                        errorMessage = null,
+                    ),
+                )
+            }
             return
         }
-        if (cur.searchResults.isEmpty() && cur.exploreTiles.isNotEmpty() &&
-            (preSearchExploreSnapshot == null ||
-                preSearchExploreSnapshot?.first != capturedSource ||
-                preSearchExploreSnapshot?.second != cur.exploreCategory)
-        ) {
-            preSearchExploreSnapshot = Triple(capturedSource, cur.exploreCategory, cur.exploreTiles)
+
+        val targetSource = panel.activeSource
+        val nextPage = if (loadMore) panel.page + 1 else 1
+        val fetchLimit = (30 * nextPage).coerceAtMost(120)
+        val nextRecent = (listOf(q) + panel.recentQueries.filterNot { it.equals(q, ignoreCase = true) }).take(8)
+        val ctx = appContext
+
+        _state.update {
+            it.copy(
+                searchQuery = q,
+                searchPanel = it.searchPanel.copy(
+                    open = true,
+                    query = q,
+                    submittedQuery = q,
+                    isSearching = !loadMore,
+                    isLoadingMore = loadMore,
+                    errorMessage = null,
+                    page = nextPage,
+                    recentQueries = nextRecent,
+                ),
+            )
         }
 
-        when (capturedSource) {
-            MusicSourceType.QQ_MUSIC -> {
-                if (ctx == null) return
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索 QQ 音乐「$q」…", durationMs = 8000L)
-                    val songsRes = qqClient.searchSongs(ctx, q)
-                    val tilesRes = qqClient.searchPlaylists(ctx, q)
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    val songs = songsRes.getOrElse { emptyList() }
-                    val tiles = tilesRes.getOrElse { emptyList() }
-                    qqTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs),
-                        )
-                    }
-                    showTransientBanner("QQ 音乐返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
-                }
+        // Instant in-memory search for Local & Demo without mutating exploreTiles
+        if (targetSource == MusicSourceType.LOCAL_DEVICE || targetSource == MusicSourceType.DEMO_SHOWCASE) {
+            val pool = if (targetSource == MusicSourceType.DEMO_SHOWCASE) demoTracks else localTracks
+            val hits = pool.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.artist.contains(q, ignoreCase = true) ||
+                    it.album.contains(q, ignoreCase = true)
             }
-            MusicSourceType.KUGOU_MUSIC -> {
-                if (ctx == null) return
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索酷狗音乐「$q」…", durationMs = 8000L)
-                    val songs = kugouClient.searchSongs(ctx, q, limit = 30).getOrElse { emptyList() }
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    kugouTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
-                        )
-                    }
-                    showTransientBanner("酷狗音乐返回 ${songs.size} 首歌曲")
-                }
+            val albums = buildAlbumsFromTracks(targetSource, hits)
+            _state.update {
+                it.copy(
+                    searchPanel = it.searchPanel.copy(
+                        isSearching = false,
+                        isLoadingMore = false,
+                        songs = hits,
+                        albums = albums,
+                        playlists = emptyList(),
+                        totalCount = hits.size,
+                        hasMore = false,
+                    ),
+                )
             }
-            MusicSourceType.BODIAN_MUSIC -> {
-                if (ctx == null) return
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索波点音乐「$q」…", durationMs = 8000L)
-                    val songs = BodianStandaloneClient.searchTracks(ctx, q, limit = 30).getOrElse { emptyList() }
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    bodianTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
-                        )
-                    }
-                    showTransientBanner("波点音乐返回 ${songs.size} 首歌曲")
-                }
-            }
-            MusicSourceType.YOUTUBE_MUSIC -> {
-                if (ctx == null) return
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索 YouTube Music「$q」…", durationMs = 8000L)
-                    val songs = ytmClient.searchTracks(ctx, q, limit = 25).getOrElse { emptyList() }
-                    val tiles = ytmClient.searchPlaylists(ctx, q, limit = 16).getOrElse { emptyList() }
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    ytmTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
-                        )
-                    }
-                    showTransientBanner("YouTube Music 返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
-                }
-            }
-            MusicSourceType.FN_MUSIC -> {
-                val cfg = _state.value.fnMusicConfig
-                if (!cfg.connected) {
-                    showTransientBanner(EMPTY_BANNER_FN_UNCONFIGURED)
-                    return
-                }
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索飞牛音乐「$q」…", durationMs = 8000L)
-                    val res = fnMusicClient.searchTracks(cfg, q, limit = 30)
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    res.onSuccess { songs ->
-                        fnMusicTracks = songs
-                        _state.update {
-                            it.copy(
-                                isSearching = false,
-                                tracks = songs,
-                                searchResults = songs,
-                                exploreTiles = buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
-                            )
+            return
+        }
+
+        searchJob = scope.launch {
+            runCatching {
+                var songs: List<TrackItem> = emptyList()
+                var playlists: List<PlaylistTile> = emptyList()
+                var canLoadMore = false
+
+                when (targetSource) {
+                    MusicSourceType.QQ_MUSIC -> {
+                        if (ctx == null) error("上下文未就绪")
+                        songs = qqClient.searchSongs(ctx, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = qqClient.searchPlaylists(ctx, q, limit = 18).getOrDefault(emptyList())
                         }
-                        showTransientBanner("飞牛音乐返回 ${songs.size} 首歌曲")
-                    }.onFailure { err ->
-                        _state.update { it.copy(isSearching = false) }
-                        showTransientBanner("飞牛音乐搜索失败：${err.message}", durationMs = 4200L)
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
                     }
+                    MusicSourceType.KUGOU_MUSIC -> {
+                        if (ctx == null) error("上下文未就绪")
+                        songs = kugouClient.searchSongs(ctx, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = buildFallbackTilesFromTracks(targetSource, songs, customTitle = "搜索 · $q")
+                        }
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
+                    }
+                    MusicSourceType.BODIAN_MUSIC -> {
+                        if (ctx == null) error("上下文未就绪")
+                        songs = BodianStandaloneClient.searchTracks(ctx, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = buildFallbackTilesFromTracks(targetSource, songs, customTitle = "搜索 · $q")
+                        }
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
+                    }
+                    MusicSourceType.YOUTUBE_MUSIC -> {
+                        if (ctx == null) error("上下文未就绪")
+                        songs = ytmClient.searchTracks(ctx, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = ytmClient.searchPlaylists(ctx, q, limit = 16).getOrDefault(emptyList())
+                        }
+                        canLoadMore = false
+                    }
+                    MusicSourceType.FN_MUSIC -> {
+                        val cfg = _state.value.fnMusicConfig
+                        if (!cfg.connected) error(EMPTY_BANNER_FN_UNCONFIGURED)
+                        songs = fnMusicClient.searchTracks(cfg, q, limit = fetchLimit).getOrThrow()
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
+                    }
+                    MusicSourceType.LX_MUSIC -> {
+                        val cfg = _state.value.lxMusicConfig
+                        if (!cfg.connected) error(EMPTY_BANNER_LX_UNCONFIGURED)
+                        val platform = cfg.activePlatform
+                        songs = lxCatalogClient.searchSongs(platform, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = lxCatalogClient.searchPlaylists(platform, q, limit = 18).getOrDefault(emptyList())
+                        }
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
+                    }
+                    MusicSourceType.NETEASE_CLOUD -> {
+                        if (ctx == null) error("上下文未就绪")
+                        songs = netEaseClient.searchSongs(ctx, q, limit = fetchLimit).getOrDefault(emptyList())
+                        if (!loadMore) {
+                            playlists = netEaseClient.searchPlaylists(ctx, q, limit = 18).getOrDefault(emptyList())
+                        }
+                        canLoadMore = songs.size >= fetchLimit && fetchLimit < 120
+                    }
+                    MusicSourceType.PC_FOLIA_STAGE -> {
+                        val st = _state.value.stageState
+                        songs = stageClient.searchSongs(st.baseUrl, st.token, q, st.remoteProvider).getOrThrow()
+                        canLoadMore = false
+                    }
+                    MusicSourceType.NAVIDROME_SUBSONIC -> {
+                        val cfg = _state.value.subsonicConfig
+                        songs = subsonicClient.searchSongs(cfg, q).getOrThrow()
+                        canLoadMore = false
+                    }
+                    else -> Unit
                 }
-            }
-            MusicSourceType.LX_MUSIC -> {
-                val cfg = _state.value.lxMusicConfig
-                if (!cfg.connected) {
-                    showTransientBanner(EMPTY_BANNER_LX_UNCONFIGURED)
-                    return
-                }
-                val platform = cfg.activePlatform
-                val platformName = LxMusicScriptStore.platformShortName(platform)
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索 LX 洛雪 ($platformName)「$q」…", durationMs = 8000L)
-                    val songs = lxCatalogClient.searchSongs(platform, q, limit = 30).getOrElse { emptyList() }
-                    val tiles = lxCatalogClient.searchPlaylists(platform, q, limit = 18).getOrElse { emptyList() }
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    lxMusicTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs, customTitle = "搜索 · $q"),
+
+                val albums = buildAlbumsFromTracks(targetSource, songs)
+                _state.update { s ->
+                    if (s.searchPanel.activeSource != targetSource || s.searchPanel.submittedQuery != q) {
+                        s
+                    } else {
+                        s.copy(
+                            searchPanel = s.searchPanel.copy(
+                                isSearching = false,
+                                isLoadingMore = false,
+                                errorMessage = null,
+                                songs = songs,
+                                albums = albums,
+                                playlists = if (loadMore) s.searchPanel.playlists else playlists,
+                                totalCount = songs.size,
+                                hasMore = canLoadMore,
+                            ),
                         )
                     }
-                    showTransientBanner(
-                        if (tiles.isNotEmpty()) {
-                            "LX 洛雪 ($platformName) 返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单"
-                        } else {
-                            "LX 洛雪 ($platformName) 返回 ${songs.size} 首歌曲"
-                        },
+                }
+            }.onFailure { err ->
+                _state.update { s ->
+                    s.copy(
+                        searchPanel = s.searchPanel.copy(
+                            isSearching = false,
+                            isLoadingMore = false,
+                            errorMessage = err.message ?: "搜索失败，请稍后重试",
+                        ),
                     )
                 }
             }
-            MusicSourceType.NETEASE_CLOUD -> {
-                if (ctx == null) return
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索网易云「$q」…", durationMs = 8000L)
-                    val songsRes = netEaseClient.searchSongs(ctx, q)
-                    val tilesRes = netEaseClient.searchPlaylists(ctx, q)
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    val songs = songsRes.getOrElse { emptyList() }
-                    val tiles = tilesRes.getOrElse { emptyList() }
-                    neteaseTracks = songs
-                    _state.update {
-                        it.copy(
-                            isSearching = false,
-                            tracks = songs,
-                            searchResults = songs,
-                            exploreTiles = if (tiles.isNotEmpty()) tiles else buildFallbackTilesFromTracks(capturedSource, songs),
-                        )
-                    }
-                    showTransientBanner("网易云返回 ${songs.size} 首歌曲 · ${tiles.size} 张歌单")
-                }
-            }
-            MusicSourceType.PC_FOLIA_STAGE -> {
-                val st = _state.value.stageState
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在通过 PC Folia 搜索「$q」…", durationMs = 8000L)
-                    val res = stageClient.searchSongs(st.baseUrl, st.token, q, st.remoteProvider)
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    res.onSuccess { list ->
-                        remoteSearchTracks = list
-                        _state.update { it.copy(isSearching = false, tracks = list) }
-                        showTransientBanner("PC Folia 返回 ${list.size} 首候选歌曲")
-                    }.onFailure { err ->
-                        _state.update { it.copy(isSearching = false) }
-                        showTransientBanner("PC Folia 搜索失败：${err.message}", durationMs = 4200L)
-                    }
-                }
-            }
-            MusicSourceType.NAVIDROME_SUBSONIC -> {
-                val cfg = _state.value.subsonicConfig
-                searchJob = scope.launch {
-                    _state.update { it.copy(isSearching = true) }
-                    showTransientBanner("正在搜索 Navidrome「$q」…", durationMs = 8000L)
-                    val res = subsonicClient.searchSongs(cfg, q)
-                    if (_state.value.currentSource != capturedSource) return@launch
-                    res.onSuccess { list ->
-                        subsonicTracks = list
-                        _state.update { it.copy(isSearching = false, tracks = list) }
-                        showTransientBanner("Navidrome 返回 ${list.size} 首歌曲")
-                    }.onFailure { err ->
-                        _state.update { it.copy(isSearching = false) }
-                        showTransientBanner("Navidrome 搜索失败：${err.message}", durationMs = 4200L)
-                    }
-                }
-            }
-            else -> updateSearchQuery(q)
         }
+    }
+
+    fun performSearch() {
+        val cur = _state.value
+        val q = cur.searchQuery.trim()
+        if (q.isEmpty()) {
+            openSearchPanel(initialQuery = "", preferredSource = cur.currentSource, autoSubmit = false)
+            return
+        }
+        openSearchPanel(initialQuery = q, preferredSource = cur.currentSource, autoSubmit = true)
     }
 
     // --- Playback, Cross-Source Rescue & Word-by-Word Lyric Pipeline ---
@@ -2909,7 +3012,7 @@ object SpatialPlayerRepository {
                                 if (res != null && res.first.isNotEmpty()) {
                                     nativeWordByWord = res.second
                                     tryCommitWithRank(
-                                        rank = if (nativeWordByWord) 5 else 2,
+                                        rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                         lines = res.first,
                                         label = if (nativeWordByWord) "QRC 逐字" else "QQ LRC",
                                     )
@@ -2921,7 +3024,7 @@ object SpatialPlayerRepository {
                                     nativeWordByWord = res.first == "KRC" &&
                                         res.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                     tryCommitWithRank(
-                                        rank = if (nativeWordByWord) 5 else 2,
+                                        rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                         lines = res.second,
                                         label = if (nativeWordByWord) "KRC 逐字" else "酷狗 LRC",
                                     )
@@ -2934,7 +3037,7 @@ object SpatialPlayerRepository {
                                     if (parsed.isNotEmpty()) {
                                         nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                         tryCommitWithRank(
-                                            rank = if (nativeWordByWord) 5 else 2,
+                                            rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                             lines = parsed,
                                             label = if (nativeWordByWord) "波点 逐字" else "波点 LRC",
                                         )
@@ -2948,7 +3051,7 @@ object SpatialPlayerRepository {
                                     if (parsed.isNotEmpty()) {
                                         nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                         tryCommitWithRank(
-                                            rank = if (nativeWordByWord) 5 else 2,
+                                            rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                             lines = parsed,
                                             label = "飞牛歌词",
                                         )
@@ -2960,7 +3063,7 @@ object SpatialPlayerRepository {
                                 if (res != null && res.second.isNotEmpty()) {
                                     nativeWordByWord = res.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                     tryCommitWithRank(
-                                        rank = if (nativeWordByWord) 5 else 2,
+                                        rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                         lines = res.second,
                                         label = res.first,
                                     )
@@ -2983,7 +3086,7 @@ object SpatialPlayerRepository {
                                     if (parsed.isNotEmpty()) {
                                         nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                         tryCommitWithRank(
-                                            rank = if (nativeWordByWord) 5 else 2,
+                                            rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                             lines = parsed,
                                             label = "LX 歌词",
                                         )
@@ -3001,7 +3104,7 @@ object SpatialPlayerRepository {
                                     nativeWordByWord = res.second &&
                                         res.first.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                     tryCommitWithRank(
-                                        rank = if (nativeWordByWord) 5 else 2,
+                                        rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                         lines = res.first,
                                         label = if (nativeWordByWord) "YRC 逐字" else "网易云 LRC",
                                     )
@@ -3014,7 +3117,7 @@ object SpatialPlayerRepository {
                                     if (parsed.isNotEmpty()) {
                                         nativeWordByWord = parsed.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
                                         tryCommitWithRank(
-                                            rank = if (nativeWordByWord) 5 else 2,
+                                            rank = if (nativeWordByWord) LyricCandidateMatcher.RANK_NATIVE_WORD else LyricCandidateMatcher.RANK_NATIVE_LINE,
                                             lines = parsed,
                                             label = LyricParser.detectFormat(raw),
                                         )
@@ -3032,26 +3135,33 @@ object SpatialPlayerRepository {
                 if (!allowAnonFallback) return@launch
                 val matchTrack = sanitizeTrackForOnlineMatching(track)
 
-                // Race all fallback/upgrade providers concurrently on Dispatchers.IO so the fastest
-                // synced source renders immediately while higher-ranked word-by-word upgrades in place.
+                // Race all fallback/upgrade providers concurrently on Dispatchers.IO.
+                // Native line-by-line LRC (RANK_NATIVE_LINE = 3) is strictly protected against fuzzy
+                // title-search overrides (RANK_FUZZY_CROSS_WORD = 2), while exact-ID AMLL TTML
+                // word-by-word (RANK_EXACT_ID_AMLL_WORD = 4) can still safely upgrade native LRC.
                 withContext(Dispatchers.IO) {
                     supervisorScope {
-                        // Rank 4 (word) / Rank 1 (line): Anonymous AMLLDB TTML
+                        // Rank 4 (exact-ID word) / Rank 2 (fuzzy word) / Rank 1 (line): Anonymous AMLLDB TTML
                         async {
                             withTimeoutOrNull(5_500L) {
-                                val amll = runCatching { AmllLyricClient.fetchLyricsForTrack(matchTrack) }.getOrNull()
-                                if (amll != null && amll.second.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
-                                    val amllWord = amll.second.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                val amll = runCatching { AmllLyricClient.fetchLyricsForTrackWithMeta(matchTrack) }.getOrNull()
+                                if (amll != null && amll.lines.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
+                                    val amllWord = amll.lines.any { it.hasAuthenticWordTimings && it.syllables.size > 1 }
+                                    val amllRank = when {
+                                        amllWord && amll.isExactIdMatch -> LyricCandidateMatcher.RANK_EXACT_ID_AMLL_WORD
+                                        amllWord -> LyricCandidateMatcher.RANK_FUZZY_CROSS_WORD
+                                        else -> LyricCandidateMatcher.RANK_FUZZY_LINE
+                                    }
                                     tryCommitWithRank(
-                                        rank = if (amllWord) 4 else 1,
-                                        lines = amll.second,
-                                        label = if (amllWord) "AMLL TTML" else amll.first,
+                                        rank = amllRank,
+                                        lines = amll.lines,
+                                        label = if (amllWord) "AMLL TTML" else amll.formatLabel,
                                     )
                                 }
                             }
                         }
 
-                        // Rank 3: Cross-source QQ QRC word-by-word
+                        // Rank 2: Cross-source QQ QRC word-by-word (strictly title/duration gated; never overrides native LRC)
                         if (ctx != null &&
                             track.sourceType != MusicSourceType.QQ_MUSIC &&
                             canUseSourceForRescueOrMatching(MusicSourceType.QQ_MUSIC)
@@ -3067,13 +3177,17 @@ object SpatialPlayerRepository {
                                         )
                                     }.getOrNull()
                                     if (!enhanced.isNullOrEmpty() && _state.value.currentTrack?.id == track.id) {
-                                        tryCommitWithRank(rank = 3, lines = enhanced, label = "QRC 跨源逐字")
+                                        tryCommitWithRank(
+                                            rank = LyricCandidateMatcher.RANK_FUZZY_CROSS_WORD,
+                                            lines = enhanced,
+                                            label = "QRC 跨源逐字",
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Rank 3: Cross-source KuGou KRC word-by-word
+                        // Rank 2: Cross-source KuGou KRC word-by-word (strictly title/duration gated; never overrides native LRC)
                         if (ctx != null &&
                             track.sourceType != MusicSourceType.KUGOU_MUSIC &&
                             canUseSourceForRescueOrMatching(MusicSourceType.KUGOU_MUSIC)
@@ -3089,7 +3203,11 @@ object SpatialPlayerRepository {
                                         )
                                     }.getOrDefault(emptyList())
                                     if (krcEnhanced.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
-                                        tryCommitWithRank(rank = 3, lines = krcEnhanced, label = "KRC 跨源逐字")
+                                        tryCommitWithRank(
+                                            rank = LyricCandidateMatcher.RANK_FUZZY_CROSS_WORD,
+                                            lines = krcEnhanced,
+                                            label = "KRC 跨源逐字",
+                                        )
                                     }
                                 }
                             }
@@ -3105,7 +3223,7 @@ object SpatialPlayerRepository {
                                     val parsed = LyricParser.parse(fetched, durationMs = track.durationMs)
                                     if (parsed.isNotEmpty()) {
                                         tryCommitWithRank(
-                                            rank = 1,
+                                            rank = LyricCandidateMatcher.RANK_FUZZY_LINE,
                                             lines = parsed,
                                             label = LyricParser.detectFormat(fetched),
                                         )
@@ -4358,7 +4476,7 @@ object SpatialPlayerRepository {
             var wasLocalView = false
             _state.update { s ->
                 val isLocalView = s.currentSource == MusicSourceType.LOCAL_DEVICE &&
-                    s.exploreCategory !in listOf(ExploreCategory.LIKED, ExploreCategory.PINNED, ExploreCategory.RECENT)
+                    s.exploreCategory !in listOf(ExploreCategory.LIKED, ExploreCategory.RECENT)
                 wasLocalView = isLocalView
                 recomputeStatusBanner(
                     s.copy(
@@ -4953,65 +5071,158 @@ object SpatialPlayerRepository {
         val targetSource = preferredSource
             ?: s.currentTrack?.sourceType?.takeIf(::canSearchArtistOn)
             ?: s.currentSource.takeIf(::canSearchArtistOn)
-            ?: MusicSourceType.QQ_MUSIC
+            ?: MusicSourceType.KUGOU_MUSIC
 
-        val placeholderTile = PlaylistTile(
-            id = "artist_${targetSource.name}_$rawArtist",
+        val originLabel = if (s.surfaceMode == StudioSurfaceMode.ORIGINAL_PLAYER_STAGE) "播放页" else "书库"
+        val fallbackCover = s.currentTrack?.takeIf {
+            it.artist.contains(rawArtist, ignoreCase = true)
+        }?.coverUrl
+        val fallbackAccent = s.currentTrack?.paletteHint?.accentHex ?: 0xFF5F5F62L
+
+        val placeholder = ArtistProfileData(
+            artistName = rawArtist,
             sourceType = targetSource,
-            title = "$rawArtist · 热门单曲",
-            subtitle = "歌手精选 · ${targetSource.shortLabel}",
-            coverUrl = s.currentTrack?.coverUrl,
-            trackCount = 0,
-            accentColorHex = s.currentTrack?.paletteHint?.accentHex ?: 0xFF70D6FF,
-            isFeaturedFrontLayer = true,
+            avatarUrl = fallbackCover,
+            originLabel = originLabel,
+            accentColorHex = fallbackAccent,
         )
+
         expandedTileJob?.cancel()
+        artistProfileJob?.cancel()
         _state.update {
             it.copy(
                 surfaceMode = StudioSurfaceMode.SPATIAL_EXPLORE_WALL,
-                expandedTile = placeholderTile,
+                expandedTile = null,
                 expandedTileTracks = emptyList(),
-                isLoadingExpandedTile = true,
+                isLoadingExpandedTile = false,
+                activeArtistProfile = placeholder,
+                isLoadingArtistProfile = true,
+                artistAlbumFilterQuery = "",
+                artistShowingAllSongs = false,
             )
         }
-        expandedTileJob = scope.launch {
-            val found = when (targetSource) {
-                MusicSourceType.QQ_MUSIC -> qqClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
-                MusicSourceType.KUGOU_MUSIC -> kugouClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
-                MusicSourceType.BODIAN_MUSIC -> BodianStandaloneClient.searchTracks(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
-                MusicSourceType.YOUTUBE_MUSIC -> ytmClient.searchTracks(ctx, rawArtist, limit = 25).getOrDefault(emptyList())
-                MusicSourceType.FN_MUSIC -> fnMusicClient.searchTracks(_state.value.fnMusicConfig, rawArtist, limit = 30).getOrDefault(emptyList())
-                MusicSourceType.LX_MUSIC -> lxCatalogClient.searchSongs(_state.value.lxMusicConfig.activePlatform, rawArtist, limit = 30).getOrDefault(emptyList())
-                MusicSourceType.NETEASE_CLOUD -> netEaseClient.searchSongs(ctx, rawArtist, limit = 30).getOrDefault(emptyList())
-                else -> localTracks.filter { it.artist.contains(rawArtist, ignoreCase = true) }
-            }.ifEmpty {
-                localTracks.filter { it.artist.contains(rawArtist, ignoreCase = true) }
-            }
-            val updatedTile = placeholderTile.copy(
-                trackCount = found.size,
-                coverUrl = found.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl ?: placeholderTile.coverUrl,
-                preloadedTracks = found,
+        artistProfileJob = scope.launch {
+            val profile = ArtistProfileFetcher.fetchProfile(
+                context = ctx,
+                artistName = rawArtist,
+                sourceType = targetSource,
+                originLabel = originLabel,
+                fallbackCoverUrl = fallbackCover,
+                fallbackAccentHex = fallbackAccent,
+                netEaseClient = netEaseClient,
+                ytmClient = ytmClient,
+                fnMusicClient = fnMusicClient,
+                fnMusicConfig = _state.value.fnMusicConfig,
+                lxCatalogClient = lxCatalogClient,
+                lxMusicConfig = _state.value.lxMusicConfig,
+                localTracks = localTracks,
+                allowKuGouMetadataEnrich = canUseSourceForRescueOrMatching(MusicSourceType.KUGOU_MUSIC),
             )
-            var didApply = false
+            var applied = false
             _state.update { cur ->
-                if (cur.expandedTile?.id == placeholderTile.id) {
-                    didApply = true
+                val active = cur.activeArtistProfile
+                if (active != null && active.artistName == rawArtist && active.sourceType == targetSource) {
+                    applied = true
                     cur.copy(
-                        expandedTile = updatedTile,
-                        expandedTileTracks = found,
-                        isLoadingExpandedTile = false,
+                        activeArtistProfile = profile,
+                        isLoadingArtistProfile = false,
                     )
                 } else {
                     cur
                 }
             }
-            if (didApply) {
-                showTransientBanner(
-                    if (found.isEmpty()) "未检索到「$rawArtist」的相关曲目"
-                    else "已展开歌手「$rawArtist」热门单曲 ${found.size} 首",
-                )
+            if (applied && profile.topSongs.isEmpty() && profile.albums.isEmpty()) {
+                showTransientBanner("未检索到「$rawArtist」的相关作品")
             }
         }
+    }
+
+    fun closeArtistProfile() {
+        artistProfileJob?.cancel()
+        artistProfileJob = null
+        val prevOrigin = _state.value.activeArtistProfile?.originLabel
+        _state.update {
+            it.copy(
+                activeArtistProfile = null,
+                isLoadingArtistProfile = false,
+                artistAlbumFilterQuery = "",
+                artistShowingAllSongs = false,
+                surfaceMode = if (prevOrigin == "播放页" && it.currentTrack != null) {
+                    StudioSurfaceMode.ORIGINAL_PLAYER_STAGE
+                } else {
+                    it.surfaceMode
+                },
+            )
+        }
+    }
+
+    fun refreshArtistProfile() {
+        val active = _state.value.activeArtistProfile ?: return
+        openArtistHotSongs(artistName = active.artistName, preferredSource = active.sourceType)
+    }
+
+    fun toggleArtistAllSongs() {
+        _state.update {
+            if (it.activeArtistProfile == null) it
+            else it.copy(artistShowingAllSongs = !it.artistShowingAllSongs)
+        }
+    }
+
+    fun updateArtistAlbumFilter(query: String) {
+        _state.update {
+            if (it.activeArtistProfile == null) it
+            else it.copy(artistAlbumFilterQuery = query)
+        }
+    }
+
+    fun playArtistTopSongs(shuffle: Boolean = false, morphToStage: Boolean = false) {
+        val s = _state.value
+        val profile = s.activeArtistProfile ?: return
+        val list = if (s.artistShowingAllSongs) {
+            profile.allSongs.ifEmpty { profile.topSongs }
+        } else {
+            profile.topSongs.ifEmpty { profile.allSongs }
+        }
+        if (list.isEmpty()) {
+            showTransientBanner("暂无可播放曲目")
+            return
+        }
+        if (shuffle) {
+            _state.update { it.copy(playbackOrderMode = PlaybackOrderMode.SHUFFLE) }
+        }
+        syncActiveQueue(list)
+        val first = if (shuffle) list.random() else list.first()
+        playTrack(first, autoStart = true, morphToStage = morphToStage)
+    }
+
+    fun enqueueArtistTopSongs() {
+        val s = _state.value
+        val profile = s.activeArtistProfile ?: return
+        val list = if (s.artistShowingAllSongs) {
+            profile.allSongs.ifEmpty { profile.topSongs }
+        } else {
+            profile.topSongs.ifEmpty { profile.allSongs }
+        }
+        if (list.isEmpty()) {
+            showTransientBanner("暂无可加入队列的曲目")
+            return
+        }
+        appendTracksToQueue(list, "${profile.artistName} 热门歌曲")
+    }
+
+    fun playTrackInArtistProfile(track: TrackItem) {
+        val s = _state.value
+        val profile = s.activeArtistProfile
+        val list = if (profile != null) {
+            if (s.artistShowingAllSongs) profile.allSongs.ifEmpty { profile.topSongs }
+            else profile.topSongs.ifEmpty { profile.allSongs }
+        } else {
+            emptyList()
+        }
+        if (list.isNotEmpty()) {
+            syncActiveQueue(list)
+        }
+        playTrack(track, autoStart = true, morphToStage = true)
     }
 
     fun createCustomPlaylist(name: String, initialTrack: TrackItem? = null) {
@@ -5024,7 +5235,7 @@ object SpatialPlayerRepository {
         if (library != null) {
             library.createCustomPlaylist(trimmed, initialTrack)
             syncLibraryStateToUi()
-            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                 refreshExploreWall()
             }
         } else {
@@ -5048,7 +5259,7 @@ object SpatialPlayerRepository {
         if (library != null) {
             library.renameCustomPlaylist(playlistId, trimmed)
             syncLibraryStateToUi()
-            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                 refreshExploreWall()
             }
         }
@@ -5063,7 +5274,7 @@ object SpatialPlayerRepository {
                 closeExpandedTile()
             }
             syncLibraryStateToUi()
-            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                 refreshExploreWall()
             }
         }
@@ -5075,7 +5286,7 @@ object SpatialPlayerRepository {
         if (library != null) {
             val added = library.addTrackToCustomPlaylist(playlistId, track)
             syncLibraryStateToUi()
-            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                 refreshExploreWall()
             }
             showTransientBanner(
@@ -5089,7 +5300,7 @@ object SpatialPlayerRepository {
         val library = libraryPersistence ?: return
         if (library.removeTrackFromCustomPlaylist(playlistId, trackId)) {
             syncLibraryStateToUi()
-            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+            if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                 refreshExploreWall()
             }
             showTransientBanner("已从自建歌单移出曲目")
@@ -5152,10 +5363,10 @@ object SpatialPlayerRepository {
             }
             result.onSuccess { summary ->
                 syncLibraryStateToUi()
-                if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.PINNED, ExploreCategory.LIKED)) {
+                if (_state.value.exploreCategory in listOf(ExploreCategory.MY_PLAYLISTS, ExploreCategory.LIKED)) {
                     refreshExploreWall()
                 }
-                val msg = "已恢复：收藏 ${summary.likedCount} 首 · 自建歌单 ${summary.customPlaylistCount} 个 · 已钉 ${summary.pinnedCount} 个"
+                val msg = "已恢复：收藏 ${summary.likedCount} 首 · 自建歌单 ${summary.customPlaylistCount} 个"
                 _state.update { it.copy(lastBackupStatus = msg) }
                 showTransientBanner(msg)
             }.onFailure { err ->
@@ -5893,7 +6104,7 @@ object SpatialPlayerRepository {
     fun setBravaisFiniteWallMode(enabled: Boolean) {
         // Session-only toggle: cold starts always default to 有限墙模式 OFF.
         _state.update { it.copy(bravaisFiniteWallMode = enabled) }
-        showTransientBanner(if (enabled) "有限墙模式：已开启（去重 + 渐暗灰块）" else "有限墙模式：已关闭（无限平铺）")
+        showTransientBanner(if (enabled) "有限墙模式：已开启" else "有限墙模式：已关闭")
     }
 
     fun setPlaybackFadeEnabled(enabled: Boolean) {

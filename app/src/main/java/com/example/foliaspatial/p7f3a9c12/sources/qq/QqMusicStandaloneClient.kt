@@ -1,6 +1,7 @@
 package com.example.foliaspatial.p7f3a9c12.sources.qq
 
 import android.content.Context
+import com.example.foliaspatial.p7f3a9c12.lyrics.LyricCandidateMatcher
 import com.example.foliaspatial.p7f3a9c12.lyrics.QrcDecryptor
 import com.example.foliaspatial.p7f3a9c12.model.LyricLine
 import com.example.foliaspatial.p7f3a9c12.model.MusicSourceType
@@ -716,28 +717,19 @@ object QqMusicStandaloneClient {
             val candidates = searchSongs(ctx, query, 5).getOrNull().orEmpty()
             if (candidates.isEmpty()) return@runCatching null
 
-            val normTitle = normalizeForMatch(title)
-            val normArtist = normalizeForMatch(artist)
+            val ranked = candidates.mapNotNull { cand ->
+                val score = LyricCandidateMatcher.scoreCrossSourceCandidate(
+                    expectedTitle = title,
+                    expectedArtist = artist,
+                    expectedDurationMs = durationMs,
+                    candTitle = cand.title,
+                    candArtist = cand.artist,
+                    candDurationMs = cand.durationMs,
+                ) ?: return@mapNotNull null
+                score to cand
+            }.sortedByDescending { it.first }
 
-            val ranked = candidates.sortedByDescending { cand ->
-                var score = 0
-                val ct = normalizeForMatch(cand.title)
-                val ca = normalizeForMatch(cand.artist)
-                if (normTitle.isNotEmpty() && ct == normTitle) score += 60
-                else if (normTitle.isNotEmpty() && (ct.contains(normTitle) || normTitle.contains(ct))) score += 35
-                if (normArtist.isNotEmpty() && (ca.contains(normArtist) || normArtist.contains(ca))) score += 25
-                if (durationMs > 0L && cand.durationMs > 0L) {
-                    val diff = abs(cand.durationMs - durationMs)
-                    when {
-                        diff <= 3_000L -> score += 30
-                        diff <= 8_000L -> score += 15
-                        diff > 20_000L -> score -= 40
-                    }
-                }
-                score
-            }
-
-            for (cand in ranked.take(2)) {
+            for ((_, cand) in ranked.take(2)) {
                 val (lines, isWord) = fetchLyrics(
                     ctx = ctx,
                     numericSongId = cand.numericSongId,

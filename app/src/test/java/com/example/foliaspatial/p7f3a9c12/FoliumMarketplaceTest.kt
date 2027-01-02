@@ -215,9 +215,13 @@ class FoliumMarketplaceTest {
     fun isSpatialSplitEffective_handlesTransparentAndOpaqueCommunityMods() {
         val cfg = com.example.foliaspatial.p7f3a9c12.model.SpatialVisualConfig(
             spatialLayeredStage = true,
-            visualizerMode = com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode.LUMIERE,
+            visualizerMode = com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode.MONET,
         )
         assertTrue(cfg.isSpatialSplitEffective())
+        assertFalse(
+            cfg.copy(visualizerMode = com.example.foliaspatial.p7f3a9c12.model.FoliaVisualizerMode.LUMIERE)
+                .isSpatialSplitEffective(),
+        )
         assertTrue(cfg.isSpatialSplitEffective(hasActiveModViz = true, activeModVizAllowsHostBg = true, hasActiveModBg = false))
         assertFalse(cfg.isSpatialSplitEffective(hasActiveModViz = true, activeModVizAllowsHostBg = false, hasActiveModBg = false))
         assertFalse(cfg.isSpatialSplitEffective(hasActiveModViz = true, activeModVizAllowsHostBg = true, hasActiveModBg = true))

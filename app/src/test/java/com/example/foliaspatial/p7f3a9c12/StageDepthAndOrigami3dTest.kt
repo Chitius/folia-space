@@ -122,7 +122,7 @@ class StageDepthAndOrigami3dTest {
                     assertTrue("$mode/$scene: #root must stay transparent (no pure-black exterior!)", rootLine.contains("background: transparent !important"))
                     assertTrue("$mode/$scene: #root transform must multiply --folia-beat-scale for beat sync", rootLine.contains("var(--folia-beat-scale, 1)"))
                     assertTrue("$mode/$scene: wrapper must stay transparent & unclipped for NowPlaying card", wrapperLine.contains("background: transparent !important") && wrapperLine.contains("clip-path: none !important"))
-                    val isSoftOverflowStereo = stereo && !isOpaqueWeb && (mode == "lumiere" || mode == "fume")
+                    val isSoftOverflowStereo = stereo && !isOpaqueWeb && mode == "fume"
                     if (isSoftOverflowStereo) {
                         assertTrue(
                             "$mode/$scene (stereo=true): must use feathered overflow mask-image instead of hard clip-path",
@@ -692,8 +692,8 @@ class StageDepthAndOrigami3dTest {
 
     @Test
     fun shapedNativeWebClipAndMachiMetaphorXrPerformanceTuningAreEnforced() {
-        // 1) Native OS-level WebView clip is active for Machi/Metaphor/etc. in Circle & Heart
-        for (mode in listOf("machi", "metaphor", "nebbia", "tempera", "tune", "hanabi", "sonnet")) {
+        // 1) Native OS-level WebView clip is active for Machi/Metaphor/Lumiere/etc. in Circle & Heart
+        for (mode in listOf("machi", "metaphor", "nebbia", "tempera", "tune", "hanabi", "sonnet", "lumiere")) {
             assertTrue(
                 "$mode in VINYL_OCULAR must enable native WebView shape clip",
                 StageSceneGeometry.shouldUseNativeWebCanvasShapeClip(
@@ -714,7 +714,7 @@ class StageDepthAndOrigami3dTest {
             )
         }
         // Discrete breakout & soft-overflow bloom styles stay unclipped natively in stereo
-        for (mode in listOf("lumiere", "fume", "cappella", "monet", "claddagh", "pendolo")) {
+        for (mode in listOf("fume", "cappella", "monet", "claddagh", "pendolo")) {
             assertFalse(
                 "$mode in stereo VINYL_OCULAR must not hard-clip natively",
                 StageSceneGeometry.shouldUseNativeWebCanvasShapeClip(

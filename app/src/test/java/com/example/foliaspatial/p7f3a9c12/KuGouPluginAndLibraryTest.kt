@@ -149,7 +149,7 @@ class KuGouPluginAndLibraryTest {
     }
 
     @Test
-    fun userLibraryPersistenceRoundTripsFavoritesMultiPinnedHistoryOffsetsAndQueue() {
+    fun userLibraryPersistenceRoundTripsFavoritesHistoryOffsetsAndQueue() {
         val tempDir = Files.createTempDirectory("folia_library_test").toFile()
         try {
             val lib = UserLibraryPersistence(tempDir)
@@ -178,35 +178,12 @@ class KuGouPluginAndLibraryTest {
             lib.recordTrackPlayed(trackB)
             lib.setTrackLyricOffsetMs(trackA.id, -400L)
             lib.setTrackLyricOffsetMs(trackB.id, 600L)
-
-            val tile1 = PlaylistTile(
-                id = "tile_1",
-                sourceType = MusicSourceType.QQ_MUSIC,
-                title = "年度日系精选",
-                subtitle = "12首",
-                coverUrl = "https://y.gtimg.cn/a.jpg",
-                trackCount = 2,
-                preloadedTracks = listOf(trackA, trackB),
-            )
-            val tile2 = PlaylistTile(
-                id = "tile_2",
-                sourceType = MusicSourceType.KUGOU_MUSIC,
-                title = "深夜纯音钢琴",
-                subtitle = "20首",
-                coverUrl = "https://c1.kgimg.com/b.jpg",
-                trackCount = 1,
-                preloadedTracks = listOf(trackB),
-            )
-            assertTrue(lib.togglePinTile(tile1))
-            assertTrue(lib.togglePinTile(tile2))
             lib.saveQueueSession(listOf(trackA, trackB), trackB, positionMs = 42_500L)
 
             // Reload from disk in a brand-new instance
             val reloaded = UserLibraryPersistence(tempDir)
             assertEquals(1, reloaded.getLikedTracks().size)
             assertTrue(reloaded.isTrackLiked("qq_001"))
-            assertEquals(2, reloaded.getPinnedTiles().size)
-            assertEquals(listOf("tile_2", "tile_1"), reloaded.getPinnedTiles().map { it.id })
             assertEquals(listOf("kugou_hash99", "qq_001"), reloaded.getRecentTracks().map { it.id })
             assertEquals(-400L, reloaded.getTrackLyricOffsetMs("qq_001"))
             assertEquals(600L, reloaded.getTrackLyricOffsetMs("kugou_hash99"))

@@ -34,9 +34,15 @@ object AmllLyricClient {
     private val requestTimestamps = ArrayDeque<Long>()
     private var backoffUntilMs: Long = 0L
 
-    private val cache = object : LinkedHashMap<String, Pair<String, List<LyricLine>>>(64, 0.75f, true) {
+    data class AmllFetchResult(
+        val formatLabel: String,
+        val lines: List<LyricLine>,
+        val isExactIdMatch: Boolean,
+    )
+
+    private val cache = object : LinkedHashMap<String, AmllFetchResult>(64, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, Pair<String, List<LyricLine>>>?,
+            eldest: MutableMap.MutableEntry<String, AmllFetchResult>?,
         ): Boolean = size > 64
     }
 
@@ -66,14 +72,17 @@ object AmllLyricClient {
     }
 
     @Synchronized
-    private fun getCached(key: String): Pair<String, List<LyricLine>>? = cache[key]
+    private fun getCached(key: String): AmllFetchResult? = cache[key]
 
     @Synchronized
-    private fun putCached(key: String, value: Pair<String, List<LyricLine>>) {
+    private fun putCached(key: String, value: AmllFetchResult) {
         cache[key] = value
     }
 
     suspend fun fetchLyricsForTrack(track: TrackItem): Pair<String, List<LyricLine>>? =
+        fetchLyricsForTrackWithMeta(track)?.let { it.formatLabel to it.lines }
+
+    suspend fun fetchLyricsForTrackWithMeta(track: TrackItem): AmllFetchResult? =
         withContext(Dispatchers.IO) {
             val cacheKey = buildCacheKey(track)
             getCached(cacheKey)?.let { return@withContext it }
@@ -87,8 +96,13 @@ object AmllLyricClient {
                     allowFollowUpFetch = false,
                 )
                 if (parsed != null) {
-                    putCached(cacheKey, parsed)
-                    return@withContext parsed
+                    val result = AmllFetchResult(
+                        formatLabel = parsed.first,
+                        lines = parsed.second,
+                        isExactIdMatch = true,
+                    )
+                    putCached(cacheKey, result)
+                    return@withContext result
                 }
             }
 
@@ -114,8 +128,13 @@ object AmllLyricClient {
                         allowFollowUpFetch = true,
                     )
                     if (parsed != null) {
-                        putCached(cacheKey, parsed)
-                        return@withContext parsed
+                        val result = AmllFetchResult(
+                            formatLabel = parsed.first,
+                            lines = parsed.second,
+                            isExactIdMatch = false,
+                        )
+                        putCached(cacheKey, result)
+                        return@withContext result
                     }
                 }
             }

@@ -2044,7 +2044,7 @@ fun FoliaWebCanvas(
                         when (consoleMessage.messageLevel()) {
                             ConsoleMessage.MessageLevel.ERROR -> Log.e(TAG, msg)
                             ConsoleMessage.MessageLevel.WARNING -> Log.w(TAG, msg)
-                            else -> Log.d(TAG, msg)
+                            else -> if (msg.contains("[FoliumPerf]")) Log.i(TAG, msg) else Log.d(TAG, msg)
                         }
                         return true
                     }
@@ -2338,7 +2338,7 @@ internal fun buildSpatialFixesCss(
 
         val isShapedScene = stageSceneMode.isShapedMask
         val fullFieldClip = visualizerClipsToShapedCanvasInStereo(modeId) || !transparent
-        val stereoSoftOverflow = !isCompanion && spatialSplitDecor && transparent && (modeId == "lumiere" || modeId == "fume")
+        val stereoSoftOverflow = !isCompanion && spatialSplitDecor && transparent && modeId == "fume"
         val stereoSoftOverflowCss = if (stereoSoftOverflow) {
             val rightDrawerOpen = stageEndDp > stageStartDp + 60f
             val bleedL = 24f

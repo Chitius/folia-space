@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -51,8 +53,11 @@ internal data class BravaisTileBakeSpec(
     val accentColorHex: Long,
     val normalizedCoverUrl: String?,
     val isCurrentTrack: Boolean,
-    val isPinned: Boolean,
     val isDaylight: Boolean = false,
+    val artistWallTintArgb: Int = 0,
+    val albumShardBlockArgb: Int = 0,
+    val albumShardAccentArgb: Int = 0,
+    val useAlbumShard: Boolean = false,
 )
 
 /**
@@ -111,7 +116,6 @@ internal fun drawBravaisTileTypography(
     expandedFactor: Float,
     isHero: Boolean,
     isCurrentTrack: Boolean,
-    isPinned: Boolean,
     isDaylight: Boolean,
     tileAlpha: Float = 1f,
     layoutCache: LruCache<String, StaticLayout>? = null,
@@ -130,7 +134,7 @@ internal fun drawBravaisTileTypography(
             fontFeatureSettings = FOLIA_TABULAR_NUMS_FEATURE
             letterSpacing = 0.04f
             color = when {
-                isCurrentTrack || isPinned -> 0xFF09090B.toInt()
+                isCurrentTrack -> 0xFF09090B.toInt()
                 isDaylight -> 0xFF111215.toInt()
                 else -> 0xFFF7F4EE.toInt()
             }
@@ -153,14 +157,13 @@ internal fun drawBravaisTileTypography(
         val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = when {
                 isCurrentTrack -> 0xFFF5B841.toInt()
-                isPinned -> 0xEAF5B841.toInt()
                 isDaylight -> 0xD9FFFFFF.toInt()
                 else -> 0xB4000000.toInt()
             }
             alpha = (alpha * clampedTileAlpha).roundToInt().coerceIn(0, 255)
         }
         canvas.drawRect(pillRect, pillBgPaint)
-        if (isDaylight && !isCurrentTrack && !isPinned) {
+        if (isDaylight && !isCurrentTrack) {
             val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 0.65f * effDensity
@@ -291,8 +294,13 @@ internal fun buildTileBakeCacheKey(spec: BravaisTileBakeSpec): String =
         append('|').append((spec.density * 100f).roundToInt())
         append('x').append((spec.fontScale * 100f).roundToInt())
         append('|').append(if (spec.isCurrentTrack) '1' else '0')
-        append(if (spec.isPinned) '1' else '0')
         append("|d=").append(if (spec.isDaylight) 1 else 0)
+        if (spec.artistWallTintArgb != 0) {
+            append("|awt=").append(spec.artistWallTintArgb)
+        }
+        if (spec.useAlbumShard && spec.albumShardBlockArgb != 0 && spec.albumShardAccentArgb != 0) {
+            append("|sh=").append(spec.albumShardBlockArgb).append(':').append(spec.albumShardAccentArgb)
+        }
         append('|').append(spec.badgeText)
         append('|').append(spec.normalizedCoverUrl.orEmpty())
         append("|v4")
@@ -381,26 +389,147 @@ internal object BravaisTileTextureCache {
         canvas.drawColor(if (spec.isDaylight) 0xFFE6E9EF.toInt() else 0xFF141418.toInt())
 
         // Cover art (center-cropped) or accent gradient placeholder
+        val isExpanded6x6 = isExpanded6x6Shape(spec.cols, spec.rows)
+        val isTallStrip2x6 = isTallStrip2x6Shape(spec.cols, spec.rows)
+        val applyAlbumShard = spec.useAlbumShard &&
+            spec.albumShardBlockArgb != 0 &&
+            spec.albumShardAccentArgb != 0 &&
+            !isExpanded6x6 &&
+            !spec.isCurrentTrack
+        val applyArtistWallTint = !applyAlbumShard &&
+            spec.artistWallTintArgb != 0 &&
+            !isExpanded6x6 &&
+            !spec.isCurrentTrack
+
         if (coverBmp != null && !coverBmp.isRecycled) {
             val srcW = coverBmp.width.toFloat()
             val srcH = coverBmp.height.toFloat()
             val dstW = targetW.toFloat()
             val dstH = targetH.toFloat()
-            val scale = max(dstW / srcW.coerceAtLeast(1f), dstH / srcH.coerceAtLeast(1f))
-            val cropW = (dstW / scale).roundToInt().coerceIn(1, coverBmp.width)
-            val cropH = (dstH / scale).roundToInt().coerceIn(1, coverBmp.height)
-            val srcLeft = ((coverBmp.width - cropW) / 2).coerceAtLeast(0)
-            val srcTop = ((coverBmp.height - cropH) / 2).coerceAtLeast(0)
-            val srcRect = Rect(srcLeft, srcTop, srcLeft + cropW, srcTop + cropH)
             val dstRect = Rect(0, 0, targetW, targetH)
             val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(coverBmp, srcRect, dstRect, imgPaint)
+
+            if (applyAlbumShard) {
+                // Exact upstream `.has-album-wall` Duotone Halftone Shard (`bravaisAlbumWall.ts` + `bravaisAlbumPoster.css`):
+                // 1) Focal-spot 2.0..3.5x zoomed crop
+                // 2) Accent highlight base + high-contrast grayscale MULTIPLY + deep block LIGHTEN
+                // 3) Subtle 6dp black halftone screen (`alpha = 24%`, MULTIPLY)
+                val swCover = if (coverBmp.config == Bitmap.Config.HARDWARE) {
+                    runCatching { coverBmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                } else {
+                    coverBmp
+                }
+                val spots = if (swCover != null) {
+                    val sampleSide = 40
+                    val scaled = Bitmap.createScaledBitmap(swCover, sampleSide, sampleSide, true)
+                    val px = IntArray(sampleSide * sampleSide)
+                    scaled.getPixels(px, 0, sampleSide, 0, 0, sampleSide, sampleSide)
+                    if (scaled !== swCover) scaled.recycle()
+                    if (swCover !== coverBmp) swCover.recycle()
+                    findAlbumCoverFocalSpots(px, sampleSide)
+                } else {
+                    emptyList()
+                }
+                val crop = computeAlbumShardNormalizedCrop(
+                    itemKey = spec.itemId,
+                    tileW = dstW,
+                    tileH = dstH,
+                    spots = spots,
+                )
+                val sqSide = kotlin.math.min(coverBmp.width, coverBmp.height).coerceAtLeast(1)
+                val baseX = (coverBmp.width - sqSide) / 2
+                val baseY = (coverBmp.height - sqSide) / 2
+                val sx0 = (baseX + (crop.u0 * sqSide).roundToInt()).coerceIn(0, coverBmp.width - 1)
+                val sy0 = (baseY + (crop.v0 * sqSide).roundToInt()).coerceIn(0, coverBmp.height - 1)
+                val sx1 = (baseX + (crop.u1 * sqSide).roundToInt()).coerceIn(sx0 + 1, coverBmp.width)
+                val sy1 = (baseY + (crop.v1 * sqSide).roundToInt()).coerceIn(sy0 + 1, coverBmp.height)
+                val srcRect = Rect(sx0, sy0, sx1, sy1)
+
+                val shardSaved = canvas.saveLayer(fullRect, null)
+                // Base highlight accent fill
+                val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = spec.albumShardAccentArgb or (0xFF shl 24)
+                }
+                canvas.drawRect(fullRect, accentPaint)
+
+                // Monochrome contrast(2.2) brightness(1.3) multiplied onto accent
+                val satCm = ColorMatrix().apply { setSaturation(0f) }
+                val contrast = 2.2f
+                val brightness = 1.3f
+                val offset = (-0.5f * contrast + 0.5f) * 255f * brightness
+                satCm.postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            contrast * brightness, 0f, 0f, 0f, offset,
+                            0f, contrast * brightness, 0f, 0f, offset,
+                            0f, 0f, contrast * brightness, 0f, offset,
+                            0f, 0f, 0f, 1f, 0f,
+                        ),
+                    ),
+                )
+                imgPaint.colorFilter = ColorMatrixColorFilter(satCm)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    imgPaint.blendMode = android.graphics.BlendMode.MULTIPLY
+                }
+                canvas.drawBitmap(coverBmp, srcRect, dstRect, imgPaint)
+
+                // Lift shadows up to deep album block color (`mix-blend-mode: lighten`)
+                val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = spec.albumShardBlockArgb or (0xFF shl 24)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        blendMode = android.graphics.BlendMode.LIGHTEN
+                    }
+                }
+                canvas.drawRect(fullRect, blockPaint)
+
+                // 6dp black halftone screen (`alpha = 24%`, MULTIPLY)
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = (62 shl 24)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        blendMode = android.graphics.BlendMode.MULTIPLY
+                    }
+                }
+                val dotStep = (6f * effDensity).coerceAtLeast(5f)
+                val dotRad = (1.1f * effDensity).coerceAtLeast(0.9f)
+                var dy = dotStep * 0.5f
+                while (dy < dstH) {
+                    var dx = dotStep * 0.5f
+                    while (dx < dstW) {
+                        canvas.drawCircle(dx, dy, dotRad, dotPaint)
+                        dx += dotStep
+                    }
+                    dy += dotStep
+                }
+                canvas.restoreToCount(shardSaved)
+            } else {
+                val scale = max(dstW / srcW.coerceAtLeast(1f), dstH / srcH.coerceAtLeast(1f))
+                val cropW = (dstW / scale).roundToInt().coerceIn(1, coverBmp.width)
+                val cropH = (dstH / scale).roundToInt().coerceIn(1, coverBmp.height)
+                val srcLeft = ((coverBmp.width - cropW) / 2).coerceAtLeast(0)
+                val srcTop = ((coverBmp.height - cropH) / 2).coerceAtLeast(0)
+                val srcRect = Rect(srcLeft, srcTop, srcLeft + cropW, srcTop + cropH)
+                if (applyArtistWallTint) {
+                    // Exact upstream `.has-poster-wall`: resting tiles take `saturate(0.60)` +
+                    // `wallTint` color wash (`mix-blend-mode: color; opacity: 0.30`), clearing on hover/expand/playing.
+                    val cm = ColorMatrix().apply { setSaturation(0.60f) }
+                    imgPaint.colorFilter = ColorMatrixColorFilter(cm)
+                    val tintSaved = canvas.saveLayer(fullRect, null)
+                    canvas.drawBitmap(coverBmp, srcRect, dstRect, imgPaint)
+                    val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = (spec.artistWallTintArgb and 0x00FFFFFF) or (77 shl 24)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            blendMode = android.graphics.BlendMode.COLOR
+                        }
+                    }
+                    canvas.drawRect(fullRect, tintPaint)
+                    canvas.restoreToCount(tintSaved)
+                } else {
+                    canvas.drawBitmap(coverBmp, srcRect, dstRect, imgPaint)
+                }
+            }
         } else {
             drawAccentPlaceholder(canvas, fullRect, spec.accentColorHex, spec.isDaylight)
         }
-
-        val isExpanded6x6 = isExpanded6x6Shape(spec.cols, spec.rows)
-        val isTallStrip2x6 = isTallStrip2x6Shape(spec.cols, spec.rows)
 
         // Tall upward-decaying bottom scrim matching upstream `.lattice-poster-shade`,
         // upgraded on expanded 6×6 posters to upstream `wall.css:231-235`'s exact dual-axis
@@ -502,7 +631,6 @@ internal object BravaisTileTextureCache {
             expandedFactor = if (isExpanded6x6) 1f else 0f,
             isHero = spec.isHero,
             isCurrentTrack = spec.isCurrentTrack,
-            isPinned = spec.isPinned,
             isDaylight = spec.isDaylight,
             tileAlpha = 1f,
             layoutCache = null,
@@ -511,11 +639,7 @@ internal object BravaisTileTextureCache {
         canvas.restore()
 
         // Crisp sharp rectangular inside border
-        val strokeW = (when {
-            spec.isCurrentTrack -> 2f
-            spec.isPinned -> 1.5f
-            else -> 0.6f
-        }) * effDensity
+        val strokeW = (if (spec.isCurrentTrack) 2f else 0.6f) * effDensity
         val halfStroke = strokeW * 0.5f
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -523,7 +647,6 @@ internal object BravaisTileTextureCache {
             strokeWidth = strokeW
             color = when {
                 spec.isCurrentTrack -> if (spec.isDaylight) 0xFFE8A220.toInt() else 0xFFF5B841.toInt()
-                spec.isPinned -> if (spec.isDaylight) 0xDCE8A220.toInt() else 0xE0F5B841.toInt()
                 spec.isDaylight -> 0x22181A20
                 else -> 0x24FFFFFF
             }

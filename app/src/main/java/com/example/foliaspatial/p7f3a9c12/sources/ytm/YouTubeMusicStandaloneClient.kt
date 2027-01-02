@@ -1031,7 +1031,9 @@ class YouTubeMusicStandaloneClient(
         when (pageType) {
             PAGE_TYPE_ALBUM -> {
                 if (!browseId.startsWith("MPRE") || !LIST_ID_REGEX.matches(browseId)) return
-                val artistText = artists.joinToString(" / ").ifBlank { subtitle.ifBlank { "YouTube Music 专辑" } }
+                val artistJoined = artists.joinToString(" / ")
+                val artistText = artistJoined.ifBlank { subtitle.ifBlank { "YouTube Music 专辑" } }
+                val year = YEAR_ONLY_REGEX.find(subtitle)?.value.orEmpty()
                 outTiles.add(
                     PlaylistTile(
                         id = "$TILE_PREFIX_ALBUM$browseId",
@@ -1041,6 +1043,9 @@ class YouTubeMusicStandaloneClient(
                         coverUrl = coverUrl,
                         trackCount = extractSongCount(subtitle) ?: 0,
                         isToplist = isCharts,
+                        isAlbum = true,
+                        albumArtist = artistJoined,
+                        releaseYear = year,
                     ),
                 )
             }
@@ -1107,6 +1112,9 @@ class YouTubeMusicStandaloneClient(
                 title = title,
                 subtitle = desc,
                 coverUrl = coverUrl,
+                isAlbum = true,
+                albumArtist = artists.joinToString(" / "),
+                releaseYear = year.orEmpty(),
             )
         }
 

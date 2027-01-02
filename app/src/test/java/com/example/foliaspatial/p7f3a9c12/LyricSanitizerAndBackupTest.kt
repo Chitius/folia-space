@@ -320,20 +320,10 @@ class LyricSanitizerAndBackupTest {
             assertNull(lib1.getBoundLyric(localTrack.id))
             assertNotNull(lib1.getBoundLyric(qqTrack.id))
 
-            // 3. Favorites, pinned tiles, and offsets
+            // 3. Favorites and offsets
             assertTrue(lib1.toggleLike(qqTrack))
             assertTrue(lib1.toggleLike(kugouTrack))
             lib1.setTrackLyricOffsetMs(qqTrack.id, -500L)
-            val pinned = PlaylistTile(
-                id = "pinned_tile_1",
-                sourceType = MusicSourceType.QQ_MUSIC,
-                title = "空间热歌榜",
-                subtitle = "2首",
-                coverUrl = "https://y.gtimg.cn/cover.jpg",
-                trackCount = 2,
-                preloadedTracks = listOf(qqTrack, kugouTrack),
-            )
-            assertTrue(lib1.togglePinTile(pinned))
 
             // Reload lib1 from disk directly to confirm persistence before backup
             val lib1Reloaded = UserLibraryPersistence(dirSource)
@@ -351,7 +341,6 @@ class LyricSanitizerAndBackupTest {
             val lib2 = UserLibraryPersistence(dirTarget)
             val summary = lib2.importBackupFromFile(backupFile, merge = true).getOrThrow()
             assertEquals(2, summary.likedCount)
-            assertEquals(1, summary.pinnedCount)
             assertEquals(1, summary.customPlaylistCount)
             assertEquals(1, summary.offsetCount)
             assertEquals(1, summary.boundLyricCount)
@@ -359,7 +348,6 @@ class LyricSanitizerAndBackupTest {
             // Verify lib2 in-memory AND reloaded-from-disk state
             val lib2Reloaded = UserLibraryPersistence(dirTarget)
             assertEquals(listOf("kugou_hash_02", "qq_mid_01"), lib2Reloaded.getLikedTracks().map { it.id })
-            assertEquals(listOf("pinned_tile_1"), lib2Reloaded.getPinnedTiles().map { it.id })
             assertEquals(1, lib2Reloaded.getCustomPlaylists().size)
             assertEquals(
                 listOf("qq_mid_01", "kugou_hash_02"),

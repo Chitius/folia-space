@@ -1,5 +1,8 @@
 package com.example.foliaspatial.p7f3a9c12.ui.spatial
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,9 +44,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,7 +61,6 @@ import com.example.foliaspatial.p7f3a9c12.ui.components.InwardCrosshairGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.OutlinePlayGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.PlaybackOrderGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SearchMagnifierGlyph
-import com.example.foliaspatial.p7f3a9c12.ui.components.SimpleChevronLeftGlyph
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
@@ -72,6 +76,24 @@ private val ChipShape = RoundedCornerShape(8.dp)
 
 internal val CollectionSeamFullWidth: Dp = 216.dp
 internal val CollectionSeamCollapsedWidth: Dp = 52.dp
+
+/**
+ * Computes physical XR stereo elevation (dp above the Collection Spine plane) for the foreground
+ * vertical editorial title. Tucks cleanly to `0.dp` as the spine rotates edge-on during 3D flip
+ * transitions and floats `+11.dp` forward when expanded (`+6.dp` when collapsed to 52dp strip).
+ */
+internal fun computeFloatingCollectionTitleLiftDp(
+    absFlipRotYDeg: Float,
+    isCollapsed: Boolean,
+    expandedLiftDp: Float = XrZLayers.WALL_COLLECTION_TITLE - XrZLayers.WALL_COLLECTION_SPINE,
+    collapsedLiftDp: Float = 6.0f,
+): Float {
+    if (absFlipRotYDeg >= FLIP_EDGE_CUTOFF_DEG) return 0f
+    val maxLift = if (isCollapsed) collapsedLiftDp else expandedLiftDp
+    if (absFlipRotYDeg <= 0.05f) return maxLift
+    val c = cos(Math.toRadians(absFlipRotYDeg.toDouble())).toFloat().coerceIn(0f, 1f)
+    return maxLift * c * c
+}
 
 internal enum class OffscreenSpineSide { NONE, LEFT, RIGHT }
 
@@ -299,18 +321,16 @@ internal fun BravaisCollectionSeam(
     tile: PlaylistTile,
     trackCount: Int,
     isLoading: Boolean,
-    isPinned: Boolean,
     isCollapsed: Boolean,
     seamWidthDpState: State<Float>,
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
-    onBack: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit,
     onRecenter: () -> Unit,
     onToggleCollapse: () -> Unit,
     onPlayAll: () -> Unit,
     onShufflePlay: () -> Unit,
     onAppendToQueue: () -> Unit,
-    onTogglePin: () -> Unit,
     visualConfig: SpatialVisualConfig,
     backgroundCoverUrl: String?,
     isPlaying: Boolean,
@@ -323,6 +343,8 @@ internal fun BravaisCollectionSeam(
     isDaylight: Boolean = false,
     seamFlipRotYDegState: State<Float>? = null,
     interactionEnabled: Boolean = true,
+    bodyFadeModifier: Modifier = Modifier,
+    leafFadeResolver: SeamLeafFadeSpanResolver? = null,
 ) {
     val accent = Color(tile.accentColorHex)
     val density = LocalDensity.current
@@ -345,8 +367,7 @@ internal fun BravaisCollectionSeam(
     val spineCardBg = if (isDaylight) Color(0x36FFFFFF) else Color(0x14000000)
     val spineCardBorder = if (isDaylight) Color(0x161C1917) else Color(0x12FFFFFF)
     val spineQuoteColor = spineInk.copy(alpha = if (isDaylight) 0.42f else 0.58f)
-    val spineBreadcrumbSep = spineInk.copy(alpha = if (isDaylight) 0.36f else 0.40f)
-    val spinePinnedColor = if (isDaylight) Color(0xFFB45309) else BravaisWarmGold
+    val spineWarnColor = if (isDaylight) Color(0xFFB45309) else BravaisWarmGold
     val spineLoadingColor = if (isDaylight) Color(0xFF0284C7) else IceCyan
     val spinePlayAllBg = if (isDaylight) {
         Color(if (trackCount > 0) 0xFF1C1917 else 0x1A1C1917)
@@ -384,95 +405,161 @@ internal fun BravaisCollectionSeam(
         }
     }
 
+    val titleCastShadowColor = if (isDaylight) {
+        Color(0xFF1C1917).copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.42f)
+    }
+    val expandFadePx = with(density) { 10.dp.toPx() }
+    var spineRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    val targetSeamWidthDp = if (isCollapsed) CollectionSeamCollapsedWidth.value else CollectionSeamFullWidth.value
+    val isSpineSettled = !seamHiddenByFlip &&
+        abs(seamFlipRotYDegState?.value ?: 0f) < 0.8f &&
+        abs(seamWidthDpState.value - targetSeamWidthDp) < 2f
+    val stereoLiftFactor by animateFloatAsState(
+        targetValue = if (isSpineSettled) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "collectionSpineStereoLiftFactor",
+    )
+    val titleMaxLiftDp = if (isCollapsed) 6.0f else (XrZLayers.WALL_COLLECTION_TITLE - XrZLayers.WALL_COLLECTION_SPINE)
+    val buttonMaxLiftDp = if (isCollapsed) 6.0f else (XrZLayers.WALL_SEAM_BUTTONS - XrZLayers.WALL_COLLECTION_SPINE)
+    val titleLiftProvider: () -> Float = remember(seamFlipRotYDegState, isCollapsed, titleMaxLiftDp) {
+        {
+            val absRy = abs(seamFlipRotYDegState?.value ?: 0f)
+            computeFloatingCollectionTitleLiftDp(
+                absFlipRotYDeg = absRy,
+                isCollapsed = isCollapsed,
+                expandedLiftDp = titleMaxLiftDp * stereoLiftFactor,
+                collapsedLiftDp = titleMaxLiftDp * stereoLiftFactor,
+            )
+        }
+    }
+    val buttonLiftProvider: () -> Float = remember(seamFlipRotYDegState, isCollapsed, buttonMaxLiftDp) {
+        {
+            val absRy = abs(seamFlipRotYDegState?.value ?: 0f)
+            computeFloatingCollectionTitleLiftDp(
+                absFlipRotYDeg = absRy,
+                isCollapsed = isCollapsed,
+                expandedLiftDp = buttonMaxLiftDp * stereoLiftFactor,
+                collapsedLiftDp = buttonMaxLiftDp * stereoLiftFactor,
+            )
+        }
+    }
+    val flatLiftProvider: () -> Float = remember { { 0f } }
+    val spineCoordsProvider: () -> LayoutCoordinates? = remember { { spineRootCoords } }
+
+    val flipLayerMod = Modifier.graphicsLayer {
+        val ry = seamFlipRotYDegState?.value ?: 0f
+        val absRy = abs(ry)
+        when {
+            absRy >= FLIP_EDGE_CUTOFF_DEG -> {
+                scaleX = 0.001f
+                alpha = 0f
+            }
+            absRy > 0.05f -> {
+                val c = cos(Math.toRadians(absRy.toDouble())).toFloat()
+                scaleX = c.coerceAtLeast(0.001f)
+                alpha = (c * 1.4f).coerceIn(0f, 1f)
+            }
+            else -> {
+                scaleX = 1f
+                alpha = 1f
+            }
+        }
+    }
+
+    // Outer host stays free of `CompositingStrategy.Offscreen`:
+    // - Child 0: Background fluid slice + editorial veil + hairlines wrapped in `bodyFadeModifier`.
+    // - Child 1: Safe-Area Interactive & Stereo UI Layer where the vertical editorial title (+11.dp)
+    //   and all discrete pill/circle buttons (+8.dp / +6.dp) float genuinely in XR space with
+    //   per-leaf perspective-aligned wall-edge fading/clipping!
     Box(
         modifier = modifier
             .width(seamWidthDpState.value.dp)
-            .height(spineHeight)
-            .graphicsLayer {
-                val ry = seamFlipRotYDegState?.value ?: 0f
-                val absRy = abs(ry)
-                when {
-                    absRy >= FLIP_EDGE_CUTOFF_DEG -> {
-                        scaleX = 0.001f
-                        alpha = 0f
-                    }
-                    absRy > 0.05f -> {
-                        val c = cos(Math.toRadians(absRy.toDouble())).toFloat()
-                        scaleX = c.coerceAtLeast(0.001f)
-                        alpha = (c * 1.4f).coerceIn(0f, 1f)
-                    }
-                    else -> {
-                        scaleX = 1f
-                        alpha = 1f
-                    }
-                }
-            },
+            .height(spineHeight),
     ) {
-        // Live active background slice matching Desktop Folia `has-clear-seam`
-        Layout(
+        // Child 0: Spine Background Bleed Layer (wrapped in bodyFadeModifier for vertical/horizontal fade)
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds(),
-            content = {
-                NativeCoverFluidBackdrop(
-                    palette = seamPalette,
-                    coverUrl = backgroundCoverUrl,
-                    backgroundMode = visualConfig.backgroundMode,
-                    vibrancy = visualConfig.backgroundVibrancy,
-                    isPlaying = isPlaying,
-                    latentDisplayMode = visualConfig.latentDisplayMode,
-                    nomandEffectMode = visualConfig.nomandEffectMode,
-                    nomandOriginalColors = visualConfig.nomandOriginalColors,
-                    soraBlank = visualConfig.soraBlank,
-                    readabilityOverlayEnabled = false,
-                )
-            },
-        ) { measurables, constraints ->
-            val fullW = with(density) { viewportW.roundToPx() }.coerceAtLeast(constraints.maxWidth)
-            val fullH = constraints.maxHeight.coerceAtLeast(1)
-            val placeable = measurables.first().measure(Constraints.fixed(fullW, fullH))
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                val curW = constraints.maxWidth.toFloat()
-                val leftInViewport = ((fullW - curW) * 0.5f + panState.value.x)
-                    .coerceIn(0f, (fullW - curW).coerceAtLeast(0f))
-                placeable.place(-leftInViewport.roundToInt(), 0)
+                .then(bodyFadeModifier)
+                .then(flipLayerMod)
+                .onGloballyPositioned { spineRootCoords = it },
+        ) {
+            // Live active background slice matching Desktop Folia `has-clear-seam`
+            Layout(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
+                content = {
+                    NativeCoverFluidBackdrop(
+                        palette = seamPalette,
+                        coverUrl = backgroundCoverUrl,
+                        backgroundMode = visualConfig.backgroundMode,
+                        vibrancy = visualConfig.backgroundVibrancy,
+                        isPlaying = isPlaying,
+                        latentDisplayMode = visualConfig.latentDisplayMode,
+                        nomandEffectMode = visualConfig.nomandEffectMode,
+                        nomandOriginalColors = visualConfig.nomandOriginalColors,
+                        soraBlank = visualConfig.soraBlank,
+                        readabilityOverlayEnabled = false,
+                    )
+                },
+            ) { measurables, constraints ->
+                val fullW = with(density) { viewportW.roundToPx() }.coerceAtLeast(constraints.maxWidth)
+                val fullH = constraints.maxHeight.coerceAtLeast(1)
+                val placeable = measurables.first().measure(Constraints.fixed(fullW, fullH))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val curW = constraints.maxWidth.toFloat()
+                    val leftInViewport = ((fullW - curW) * 0.5f + panState.value.x)
+                        .coerceIn(0f, (fullW - curW).coerceAtLeast(0f))
+                    placeable.place(-leftInViewport.roundToInt(), 0)
+                }
             }
+
+            // Translucent editorial paper veil (daylight Xuan-paper in `.is-daylight`, obsidian in dark) + crisp hairlines
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val fullSize = Size(size.width, size.height)
+                        drawRect(
+                            color = spineVeilColor,
+                            size = fullSize,
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = if (isDaylight) {
+                                    arrayOf(
+                                        0.0f to Color(0x28FFFFFF),
+                                        0.22f to Color.Transparent,
+                                        0.78f to Color.Transparent,
+                                        1.0f to Color(0x181C1917),
+                                    )
+                                } else {
+                                    arrayOf(
+                                        0.0f to Color(0x10F7F4EE),
+                                        0.22f to Color.Transparent,
+                                        0.78f to Color.Transparent,
+                                        1.0f to Color(0x24000000),
+                                    )
+                                },
+                            ),
+                            size = fullSize,
+                        )
+                        drawLine(spineHairline, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.2f)
+                        drawLine(spineHairline, Offset(size.width, 0f), Offset(size.width, size.height), strokeWidth = 1.2f)
+                    },
+            )
         }
 
-        // Translucent editorial paper veil (daylight Xuan-paper in `.is-daylight`, obsidian in dark) + crisp hairlines
-        Spacer(
+        // Child 1: Non-Offscreen Safe-Area Interactive & Stereo UI Layer
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    val fullSize = Size(size.width, size.height)
-                    drawRect(
-                        color = spineVeilColor,
-                        size = fullSize,
-                    )
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = if (isDaylight) {
-                                arrayOf(
-                                    0.0f to Color(0x28FFFFFF),
-                                    0.22f to Color.Transparent,
-                                    0.78f to Color.Transparent,
-                                    1.0f to Color(0x181C1917),
-                                )
-                            } else {
-                                arrayOf(
-                                    0.0f to Color(0x10F7F4EE),
-                                    0.22f to Color.Transparent,
-                                    0.78f to Color.Transparent,
-                                    1.0f to Color(0x24000000),
-                                )
-                            },
-                        ),
-                        size = fullSize,
-                    )
-                    drawLine(spineHairline, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.2f)
-                    drawLine(spineHairline, Offset(size.width, 0f), Offset(size.width, size.height), strokeWidth = 1.2f)
-                },
-        )
+                .then(flipLayerMod),
+        ) {
         if (isCollapsed) {
             Column(
                 modifier = Modifier
@@ -493,25 +580,19 @@ internal fun BravaisCollectionSeam(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top cluster: < Back & Inward Crosshair Recenter
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                // Top cluster: floating Inward Crosshair Recenter (clean translucent pill, no detached ground shadow)
+                SeamStereoFloatingBox(
+                    seamRootCoordsProvider = spineCoordsProvider,
+                    leafFadeResolver = leafFadeResolver,
+                    liftDpProvider = buttonLiftProvider,
+                    expandFadeRectPx = expandFadePx,
                 ) {
                     Box(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .spatialHoverEffect()
-                            .clickable(enabled = !seamHiddenByFlip, onClick = onBack),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SimpleChevronLeftGlyph(tint = spineInk, size = 14.dp)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
+                            .background(spineSecondaryBtnBg, CircleShape)
+                            .border(0.6.dp, spineSecondaryBtnBorder, CircleShape)
                             .spatialHoverEffect()
                             .clickable(enabled = !seamHiddenByFlip, onClick = onRecenter),
                         contentAlignment = Alignment.Center,
@@ -520,7 +601,7 @@ internal fun BravaisCollectionSeam(
                     }
                 }
 
-                // Upper-middle: Compact vertical playlist title + track count
+                // Upper-middle: Floating compact vertical playlist title (+6.dp) + flat track count
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -529,81 +610,129 @@ internal fun BravaisCollectionSeam(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    CompactVerticalSpineTitle(
-                        title = tile.title,
-                        inkColor = spineInk,
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = titleLiftProvider,
+                        expandFadeRectPx = expandFadePx,
                         modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "$trackCount",
-                        style = PicoTheme.typography.bodyTiny
-                            .copy(
-                                fontSize = 10.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                        groundShadow = {
+                            CompactVerticalSpineTitle(
+                                title = tile.title,
+                                inkColor = titleCastShadowColor,
+                                modifier = Modifier.offset(x = 1.8.dp, y = 2.4.dp),
                             )
-                            .merge(FoliaTabularNumeralStyle),
-                        color = spineMuted,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "首",
-                        style = PicoTheme.typography.bodyTiny.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = spineMuted.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
+                        },
+                    ) {
+                        CompactVerticalSpineTitle(
+                            title = tile.title,
+                            inkColor = spineInk,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "$trackCount",
+                                style = PicoTheme.typography.bodyTiny
+                                    .copy(
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    .merge(FoliaTabularNumeralStyle),
+                                color = spineMuted,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "首",
+                                style = PicoTheme.typography.bodyTiny.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = spineMuted.copy(alpha = 0.85f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
 
-                // Bottom cluster: ▷ Play All, 🔀 Shuffle, ⤢ Expand
+                // Bottom cluster: Floating ▷ Play All & 🔀 Shuffle (+6.dp, airy translucent pills) + flat ⤢ Expand
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .spatialHoverEffect()
-                            .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onPlayAll),
-                        contentAlignment = Alignment.Center,
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = buttonLiftProvider,
+                        expandFadeRectPx = expandFadePx,
                     ) {
-                        OutlinePlayGlyph(
-                            tint = if (trackCount > 0) spineInk else spineDisabled,
-                            size = 15.dp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(spineSecondaryBtnBg, CircleShape)
+                                .border(0.6.dp, spineSecondaryBtnBorder, CircleShape)
+                                .spatialHoverEffect()
+                                .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onPlayAll),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            OutlinePlayGlyph(
+                                tint = if (trackCount > 0) spineInk else spineDisabled,
+                                size = 15.dp,
+                            )
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .spatialHoverEffect()
-                            .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onShufflePlay),
-                        contentAlignment = Alignment.Center,
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = buttonLiftProvider,
+                        expandFadeRectPx = expandFadePx,
                     ) {
-                        PlaybackOrderGlyph(
-                            mode = PlaybackOrderMode.SHUFFLE,
-                            tint = if (trackCount > 0) spineInk else spineDisabled,
-                            size = 14.dp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(spineSecondaryBtnBg, CircleShape)
+                                .border(0.6.dp, spineSecondaryBtnBorder, CircleShape)
+                                .spatialHoverEffect()
+                                .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onShufflePlay),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PlaybackOrderGlyph(
+                                mode = PlaybackOrderMode.SHUFFLE,
+                                tint = if (trackCount > 0) spineInk else spineDisabled,
+                                size = 14.dp,
+                            )
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .spatialHoverEffect()
-                            .clickable(enabled = !seamHiddenByFlip, onClick = onToggleCollapse),
-                        contentAlignment = Alignment.Center,
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
                     ) {
-                        DiagonalExpandCollapseGlyph(
-                            expand = true,
-                            tint = spineInk,
-                            size = 14.dp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(spineSecondaryBtnBg, CircleShape)
+                                .border(0.6.dp, spineSecondaryBtnBorder, CircleShape)
+                                .spatialHoverEffect()
+                                .clickable(enabled = !seamHiddenByFlip, onClick = onToggleCollapse),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DiagonalExpandCollapseGlyph(
+                                expand = true,
+                                tint = spineInk,
+                                size = 14.dp,
+                            )
+                        }
                     }
                 }
             }
@@ -629,161 +758,189 @@ internal fun BravaisCollectionSeam(
                     ),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top: Breadcrumb + Collapse toggle + Inline filter field.
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                // Top: Clean inline filter field + floating collapse button (native bottom-left `<` handles Back!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text(
-                            text = "‹ 书库",
-                            style = PicoTheme.typography.labelSmall.copy(
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = spineInk,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(enabled = !seamHiddenByFlip, onClick = onBack)
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        CollectionSpineSearchField(
+                            value = filterQuery,
+                            onValueChange = onFilterQueryChange,
+                            accentColor = if (isDaylight) Color(0xFF1C1917) else accent,
+                            inkColor = spineInk,
+                            mutedColor = spineMuted,
+                            isDaylight = isDaylight,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Text(
-                            text = "›",
-                            style = PicoTheme.typography.labelSmall,
-                            color = spineBreadcrumbSep,
-                        )
-                        Text(
-                            text = tile.title,
-                            style = PicoTheme.typography.bodyTiny.copy(fontSize = 11.5.sp),
-                            color = spineMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                    }
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
+                                .background(spineSecondaryBtnBg, CircleShape)
+                                .border(0.6.dp, spineSecondaryBtnBorder, CircleShape)
                                 .spatialHoverEffect()
                                 .clickable(enabled = !seamHiddenByFlip, onClick = onToggleCollapse),
                             contentAlignment = Alignment.Center,
                         ) {
                             DiagonalExpandCollapseGlyph(
                                 expand = false,
-                                tint = spineMuted,
+                                tint = spineInk,
                                 size = 12.dp,
                             )
                         }
                     }
-
-                    CollectionSpineSearchField(
-                        value = filterQuery,
-                        onValueChange = onFilterQueryChange,
-                        accentColor = if (isDaylight) Color(0xFF1C1917) else accent,
-                        inkColor = spineInk,
-                        mutedColor = spineMuted,
-                        isDaylight = isDaylight,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
-                // Center: Authentic vertical-rl multi-column editorial title framed inside a subtle rounded card.
+                // Center: Subtle rounded card frame (flat) + floating vertical editorial title (+11.dp above cast shadow!)
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(spineCardBg)
-                        .border(0.75.dp, spineCardBorder, RoundedCornerShape(14.dp))
-                        .then(
-                            if (seamHiddenByFlip) {
-                                Modifier
-                            } else {
-                                Modifier.pointerInput(Unit) {
-                                    detectTapGestures { onToggleCollapse() }
-                                }
-                            },
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(vertical = 10.dp),
                 ) {
-                    val titleAvailableHeight = maxHeight
-                    Text(
-                        text = "〃",
-                        style = PicoTheme.typography.labelSmall.copy(fontSize = 15.sp),
-                        color = spineQuoteColor,
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    )
-                    Text(
-                        text = "〃",
-                        style = PicoTheme.typography.labelSmall.copy(fontSize = 15.sp),
-                        color = spineQuoteColor,
-                        modifier = Modifier.align(Alignment.BottomStart),
-                    )
+                    val titleAvailableHeight = (maxHeight - 20.dp).coerceAtLeast(140.dp)
+                    // Flat card backdrop, border & corner quotes
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(spineCardBg)
+                                .border(0.75.dp, spineCardBorder, RoundedCornerShape(14.dp))
+                                .then(
+                                    if (seamHiddenByFlip) {
+                                        Modifier
+                                    } else {
+                                        Modifier.pointerInput(Unit) {
+                                            detectTapGestures { onToggleCollapse() }
+                                        }
+                                    },
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = "〃",
+                                style = PicoTheme.typography.labelSmall.copy(fontSize = 15.sp),
+                                color = spineQuoteColor,
+                                modifier = Modifier.align(Alignment.TopEnd),
+                            )
+                            Text(
+                                text = "〃",
+                                style = PicoTheme.typography.labelSmall.copy(fontSize = 15.sp),
+                                color = spineQuoteColor,
+                                modifier = Modifier.align(Alignment.BottomStart),
+                            )
+                        }
+                    }
+
+                    // Centered stereo-floating vertical title (+11.dp) + flat status subtitle
                     Column(
-                        modifier = Modifier.align(Alignment.Center),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        VerticalEditorialTitle(
-                            title = tile.title,
-                            accentColor = accent,
-                            inkColor = spineInk,
-                            showQuotes = false,
-                            maxHeightDp = titleAvailableHeight,
-                        )
+                        SeamStereoFloatingBox(
+                            seamRootCoordsProvider = spineCoordsProvider,
+                            leafFadeResolver = leafFadeResolver,
+                            liftDpProvider = titleLiftProvider,
+                            expandFadeRectPx = expandFadePx,
+                            groundShadow = {
+                                VerticalEditorialTitle(
+                                    title = tile.title,
+                                    accentColor = titleCastShadowColor,
+                                    inkColor = titleCastShadowColor,
+                                    showQuotes = false,
+                                    maxHeightDp = titleAvailableHeight,
+                                    modifier = Modifier.offset(x = 3.dp, y = 4.dp),
+                                )
+                            },
+                        ) {
+                            VerticalEditorialTitle(
+                                title = tile.title,
+                                accentColor = accent,
+                                inkColor = spineInk,
+                                showQuotes = false,
+                                maxHeightDp = titleAvailableHeight,
+                            )
+                        }
                         if (isLoading) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "正在加载曲目…",
-                                style = PicoTheme.typography.bodyTiny.copy(fontSize = 11.sp),
-                                color = spineLoadingColor,
-                            )
+                            SeamStereoFloatingBox(
+                                seamRootCoordsProvider = spineCoordsProvider,
+                                leafFadeResolver = leafFadeResolver,
+                                liftDpProvider = flatLiftProvider,
+                            ) {
+                                Text(
+                                    text = "正在加载曲目…",
+                                    style = PicoTheme.typography.bodyTiny.copy(fontSize = 11.sp),
+                                    color = spineLoadingColor,
+                                )
+                            }
                         } else if (filterQuery.isNotBlank() && trackCount == 0) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "无匹配曲目 · 清除",
-                                style = PicoTheme.typography.bodyTiny.copy(
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = spinePinnedColor,
-                                modifier = Modifier.clickable { onFilterQueryChange("") },
-                            )
+                            SeamStereoFloatingBox(
+                                seamRootCoordsProvider = spineCoordsProvider,
+                                leafFadeResolver = leafFadeResolver,
+                                liftDpProvider = flatLiftProvider,
+                            ) {
+                                Text(
+                                    text = "无匹配曲目 · 清除",
+                                    style = PicoTheme.typography.bodyTiny.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = spineWarnColor,
+                                    modifier = Modifier.clickable { onFilterQueryChange("") },
+                                )
+                            }
                         }
                     }
                 }
 
-                // Bottom: Track count + pin toggle + Play All / Shuffle + Add to Queue.
+                // Bottom: Plain metadata row (flat) + 3 floating discrete action buttons (+8.dp above cast shadows!)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = flatLiftProvider,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "$trackCount 首",
-                            style = PicoTheme.typography.bodyTiny
-                                .copy(
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                .merge(FoliaTabularNumeralStyle),
-                            color = spineMuted,
-                        )
-                        Text(
-                            text = if (isPinned) "★ 已钉" else "☆ 钉在桌面",
-                            style = PicoTheme.typography.bodyTiny.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = if (isPinned) spinePinnedColor else spineMuted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(enabled = !seamHiddenByFlip, onClick = onTogglePin)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "$trackCount 首",
+                                style = PicoTheme.typography.bodyTiny
+                                    .copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    .merge(FoliaTabularNumeralStyle),
+                                color = spineMuted,
+                            )
+                        }
                     }
 
                     Row(
@@ -791,68 +948,92 @@ internal fun BravaisCollectionSeam(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(ChipShape)
-                                .background(spinePlayAllBg)
-                                .border(0.65.dp, spinePlayAllBorder, ChipShape)
-                                .spatialHoverEffect()
-                                .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onPlayAll),
-                            contentAlignment = Alignment.Center,
+                        SeamStereoFloatingBox(
+                            seamRootCoordsProvider = spineCoordsProvider,
+                            leafFadeResolver = leafFadeResolver,
+                            liftDpProvider = buttonLiftProvider,
+                            expandFadeRectPx = expandFadePx,
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Text(
-                                text = "▶ 播放全部",
-                                style = PicoTheme.typography.labelSmall.copy(
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = spinePlayAllInk,
-                                maxLines = 1,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .clip(ChipShape)
+                                    .background(spinePlayAllBg, ChipShape)
+                                    .border(0.65.dp, spinePlayAllBorder, ChipShape)
+                                    .spatialHoverEffect()
+                                    .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onPlayAll),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "▶ 播放全部",
+                                    style = PicoTheme.typography.labelSmall.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = spinePlayAllInk,
+                                    maxLines = 1,
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(width = 40.dp, height = 36.dp)
-                                .clip(ChipShape)
-                                .background(spineSecondaryBtnBg)
-                                .border(0.65.dp, spineSecondaryBtnBorder, ChipShape)
-                                .spatialHoverEffect()
-                                .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onShufflePlay),
-                            contentAlignment = Alignment.Center,
+                        SeamStereoFloatingBox(
+                            seamRootCoordsProvider = spineCoordsProvider,
+                            leafFadeResolver = leafFadeResolver,
+                            liftDpProvider = buttonLiftProvider,
+                            expandFadeRectPx = expandFadePx,
                         ) {
-                            PlaybackOrderGlyph(
-                                mode = PlaybackOrderMode.SHUFFLE,
-                                tint = if (trackCount > 0) spineInk else spineDisabled,
-                                size = 15.dp,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 40.dp, height = 36.dp)
+                                    .clip(ChipShape)
+                                    .background(spineSecondaryBtnBg, ChipShape)
+                                    .border(0.65.dp, spineSecondaryBtnBorder, ChipShape)
+                                    .spatialHoverEffect()
+                                    .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onShufflePlay),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PlaybackOrderGlyph(
+                                    mode = PlaybackOrderMode.SHUFFLE,
+                                    tint = if (trackCount > 0) spineInk else spineDisabled,
+                                    size = 15.dp,
+                                )
+                            }
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp)
-                            .clip(ChipShape)
-                            .background(spineQueueBtnBg)
-                            .border(0.65.dp, spineQueueBtnBorder, ChipShape)
-                            .spatialHoverEffect()
-                            .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onAppendToQueue),
-                        contentAlignment = Alignment.Center,
+                    SeamStereoFloatingBox(
+                        seamRootCoordsProvider = spineCoordsProvider,
+                        leafFadeResolver = leafFadeResolver,
+                        liftDpProvider = buttonLiftProvider,
+                        expandFadeRectPx = expandFadePx,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = "+ 加入播放队列",
-                            style = PicoTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = if (trackCount > 0) spineInk else spineDisabled,
-                            maxLines = 1,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(ChipShape)
+                                .background(spineQueueBtnBg, ChipShape)
+                                .border(0.65.dp, spineQueueBtnBorder, ChipShape)
+                                .spatialHoverEffect()
+                                .clickable(enabled = !seamHiddenByFlip && trackCount > 0, onClick = onAppendToQueue),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "+ 加入播放队列",
+                                style = PicoTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = if (trackCount > 0) spineInk else spineDisabled,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
+        }
         }
     }
 }

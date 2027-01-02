@@ -216,14 +216,12 @@ class BravaisInfiniteLatticeTest {
             accentColorHex = 0xFF70D6FF,
             normalizedCoverUrl = "https://p1.music.126.net/a.jpg?param=384y384",
             isCurrentTrack = false,
-            isPinned = false,
         )
         val baseKey = buildTileBakeCacheKey(base)
         assertEquals(baseKey, buildTileBakeCacheKey(base.copy()))
         assertTrue(baseKey != buildTileBakeCacheKey(base.copy(itemId = "item-2")))
         assertTrue(baseKey != buildTileBakeCacheKey(base.copy(cols = 6, rows = 4)))
         assertTrue(baseKey != buildTileBakeCacheKey(base.copy(isCurrentTrack = true)))
-        assertTrue(baseKey != buildTileBakeCacheKey(base.copy(isPinned = true)))
         assertTrue(baseKey != buildTileBakeCacheKey(base.copy(normalizedCoverUrl = "https://p1.music.126.net/b.jpg?param=384y384")))
     }
 

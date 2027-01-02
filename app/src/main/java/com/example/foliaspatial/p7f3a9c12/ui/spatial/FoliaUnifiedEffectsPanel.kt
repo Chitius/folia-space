@@ -109,6 +109,7 @@ import com.example.foliaspatial.p7f3a9c12.ui.components.PaletteSwatchGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.PlaybackOrderGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.ReadabilityOverlayLayersGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SearchMagnifierGlyph
+import com.example.foliaspatial.p7f3a9c12.ui.components.SettingsGearGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SimpleChevronLeftGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.SimpleChevronRightGlyph
 import com.example.foliaspatial.p7f3a9c12.ui.components.RandomDiceGlyph
@@ -909,13 +910,18 @@ private fun EffectsControlOverviewTab(
                         label = "节拍搏动",
                         selected = cfg.sceneBeatReactive,
                         onClick = { SpatialPlayerRepository.setSceneBeatReactive(!cfg.sceneBeatReactive) },
-                        height = 25.dp,
+                        height = 26.dp,
                     )
                     PanelTonalPill(
                         label = "轮廓流光",
                         selected = cfg.sceneBorderGlow,
                         onClick = { SpatialPlayerRepository.setSceneBorderGlow(!cfg.sceneBorderGlow) },
-                        height = 25.dp,
+                        height = 26.dp,
+                    )
+                    EffectsStyleMoreSettingsIconButton(
+                        tooltip = "场景详细设置",
+                        onClick = { onOpenDetailSubPage(EffectsDetailSubPage.SCENE_MORE) },
+                        height = 26.dp,
                     )
                 }
             }
@@ -925,9 +931,7 @@ private fun EffectsControlOverviewTab(
                 enter = expandVertically(tween(180)) + fadeIn(tween(140)),
                 exit = shrinkVertically(tween(140)) + fadeOut(tween(100)),
             ) {
-                EffectsSecondaryPickerContainer(
-                    onMoreSettings = { onOpenDetailSubPage(EffectsDetailSubPage.SCENE_MORE) },
-                ) {
+                EffectsSecondaryPickerContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         FoliaStageSceneMode.entries.chunked(3).forEach { rowScenes ->
                             Row(
@@ -1036,12 +1040,13 @@ private fun EffectsControlOverviewTab(
                 },
             )
 
-            // Right-aligned high-frequency per-style chips directly below 歌词样式 (Desktop Fig 1!)
+            // Right-aligned high-frequency per-style chips + far-right detail settings icon directly below 歌词样式
             if (activeModViz == null) {
                 EffectsInlineVisualizerQuickChips(
                     state = state,
                     activeMode = activeVisualizerMode,
                     isCompanion = isCompanion,
+                    onOpenMoreSettings = { onOpenDetailSubPage(EffectsDetailSubPage.VISUALIZER_MORE) },
                 )
             } else {
                 Row(
@@ -1054,20 +1059,23 @@ private fun EffectsControlOverviewTab(
                         label = if (perfMode.isOptimized) "模组优化 · ${perfMode.shortLabel}" else "模组原画 · 2.0×",
                         selected = perfMode.isOptimized,
                         onClick = { SpatialPlayerRepository.setFoliumModPerformanceMode(perfMode.cycleQuick()) },
-                        height = 28.dp,
+                        height = 26.dp,
+                    )
+                    EffectsStyleMoreSettingsIconButton(
+                        tooltip = "样式详细设置",
+                        onClick = { onOpenDetailSubPage(EffectsDetailSubPage.VISUALIZER_MORE) },
+                        height = 26.dp,
                     )
                 }
             }
 
-            // Expandable 3-column thumbnail Secondary Menu (Desktop Fig 2!) + fixed "更多设置 ›" footer
+            // Expandable 3-column thumbnail Secondary Menu
             AnimatedVisibility(
                 visible = vizPickerOpen,
                 enter = expandVertically(tween(190)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(150)) + fadeOut(tween(110)),
             ) {
-                EffectsSecondaryPickerContainer(
-                    onMoreSettings = { onOpenDetailSubPage(EffectsDetailSubPage.VISUALIZER_MORE) },
-                ) {
+                EffectsSecondaryPickerContainer {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1280,8 +1288,27 @@ private fun EffectsControlOverviewTab(
                 },
             )
 
-            // Right-aligned high-frequency background chips directly below 背景类型 (Desktop Fig 1!)
-            if (!isCompanion && activeModBg == null) {
+            // Right-aligned high-frequency background chips + far-right detail settings icon directly below 背景类型
+            if (!isCompanion && activeModBg != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val perfMode = state.foliumModPerformanceMode
+                    PanelTonalPill(
+                        label = if (perfMode.isOptimized) "模组优化 · ${perfMode.shortLabel}" else "模组原画 · 2.0×",
+                        selected = perfMode.isOptimized,
+                        onClick = { SpatialPlayerRepository.setFoliumModPerformanceMode(perfMode.cycleQuick()) },
+                        height = 26.dp,
+                    )
+                    EffectsStyleMoreSettingsIconButton(
+                        tooltip = "背景详细设置",
+                        onClick = { onOpenDetailSubPage(EffectsDetailSubPage.BACKGROUND_MORE) },
+                        height = 26.dp,
+                    )
+                }
+            } else if (!isCompanion && activeModBg == null) {
                 val supportsReadabilityOverlay =
                     cfg.backgroundMode == FoliaBackgroundMode.LATENT ||
                         cfg.backgroundMode == FoliaBackgroundMode.NOMAND
@@ -1368,18 +1395,21 @@ private fun EffectsControlOverviewTab(
                             }
                         }
                     }
+                    EffectsStyleMoreSettingsIconButton(
+                        tooltip = "背景详细设置",
+                        onClick = { onOpenDetailSubPage(EffectsDetailSubPage.BACKGROUND_MORE) },
+                        height = 26.dp,
+                    )
                 }
             }
 
-            // Expandable 3-column Background Secondary Menu + "更多设置 ›"
+            // Expandable 3-column Background Secondary Menu
             AnimatedVisibility(
                 visible = bgPickerOpen,
                 enter = expandVertically(tween(180)) + fadeIn(tween(140)),
                 exit = shrinkVertically(tween(140)) + fadeOut(tween(100)),
             ) {
-                EffectsSecondaryPickerContainer(
-                    onMoreSettings = { onOpenDetailSubPage(EffectsDetailSubPage.BACKGROUND_MORE) },
-                ) {
+                EffectsSecondaryPickerContainer {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         FoliaBackgroundMode.entries.chunked(3).forEach { rowBgs ->
                             Row(
@@ -1933,8 +1963,38 @@ private fun EffectsCompactSelectorRow(
 }
 
 @Composable
+private fun EffectsStyleMoreSettingsIconButton(
+    tooltip: String,
+    onClick: () -> Unit,
+    height: Dp = 26.dp,
+) {
+    val chrome = LocalFoliaChromePalette.current
+    val btnShape = RoundedCornerShape(9.dp)
+    SpatialDwellTooltipAnchor(
+        label = tooltip,
+        topOffsetDp = (-34).dp,
+    ) { triggerMod ->
+        Box(
+            modifier = Modifier
+                .size(width = 30.dp, height = height)
+                .clip(btnShape)
+                .background(chrome.chipFill, btnShape)
+                .border(0.6.dp, chrome.chipBorder, btnShape)
+                .then(triggerMod)
+                .spatialHoverEffect()
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            SettingsGearGlyph(
+                tint = GlassInkSecondary,
+                size = 13.5.dp,
+            )
+        }
+    }
+}
+
+@Composable
 private fun EffectsSecondaryPickerContainer(
-    onMoreSettings: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val chrome = LocalFoliaChromePalette.current
@@ -1946,32 +2006,10 @@ private fun EffectsSecondaryPickerContainer(
             .clip(trayShape)
             .background(trayFill, trayShape)
             .border(if (chrome.isDark) 0.55.dp else 0.8.dp, chrome.cardBorder, trayShape)
-            .padding(top = 10.dp, start = 10.dp, end = 10.dp, bottom = 4.dp),
+            .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         content()
-        PanelInsetDivider()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .spatialHoverEffect()
-                .clickable(onClick = onMoreSettings)
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "更多设置",
-                style = PicoTheme.typography.labelMedium.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = GlassInkPrimary,
-            )
-            SimpleChevronRightGlyph(tint = GlassInkSecondary, size = 12.dp)
-        }
     }
 }
 
@@ -2008,9 +2046,9 @@ private fun EffectsInlineVisualizerQuickChips(
     state: PlayerUiState,
     activeMode: FoliaVisualizerMode,
     isCompanion: Boolean,
+    onOpenMoreSettings: () -> Unit,
 ) {
     val cfg = state.visualConfig
-    if (!hasInlineQuickControls(activeMode, isCompanion)) return
 
     fun <T> cycleEntry(cur: T, entries: List<T>): T =
         entries[(entries.indexOf(cur).coerceAtLeast(0) + 1) % entries.size]
@@ -2020,6 +2058,7 @@ private fun EffectsInlineVisualizerQuickChips(
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (hasInlineQuickControls(activeMode, isCompanion)) {
         when (activeMode) {
             FoliaVisualizerMode.PARTITA -> {
                 if (!isCompanion) {
@@ -2132,6 +2171,12 @@ private fun EffectsInlineVisualizerQuickChips(
             }
             FoliaVisualizerMode.STILL -> Unit
         }
+        }
+        EffectsStyleMoreSettingsIconButton(
+            tooltip = "样式详细设置",
+            onClick = onOpenMoreSettings,
+            height = 26.dp,
+        )
     }
 }
 
@@ -3633,7 +3678,7 @@ private fun EffectsNotesTab(
         }
 
         PanelTonalPill(
-            label = "关于 Folia Space V0.2.0 · 致谢与 AGPL-3.0 许可 ↗",
+            label = "关于 Folia Space V0.2.1 · 致谢与 AGPL-3.0 许可 ↗",
             selected = false,
             onClick = {
                 onCloseDrawer()

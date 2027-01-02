@@ -121,7 +121,6 @@ data class CustomUserPlaylist(
 
 data class BackupImportSummary(
     val likedCount: Int,
-    val pinnedCount: Int,
     val customPlaylistCount: Int,
     val offsetCount: Int,
     val boundLyricCount: Int,
@@ -164,11 +163,56 @@ enum class ExploreCategory(val displayName: String) {
     TOPLIST("热歌榜单"),
     DAILY_30("每日推荐"),
     LIKED("我喜欢"),
-    PINNED("已钉歌单"),
     RECENT("最近播放"),
     MY_PLAYLISTS("我的歌单"),
     PERSONAL_FM("私人漫游"),
 }
+
+enum class SpatialSearchKind(val indexLabel: String, val displayLabel: String) {
+    SONG("01", "单曲"),
+    ALBUM("02", "专辑"),
+    PLAYLIST("03", "歌单"),
+}
+
+enum class SpatialSearchDockSide {
+    RIGHT,
+    LEFT,
+}
+
+data class SpatialSearchPanelState(
+    val open: Boolean = false,
+    val dockSide: SpatialSearchDockSide = SpatialSearchDockSide.RIGHT,
+    val query: String = "",
+    val submittedQuery: String = "",
+    val activeSource: MusicSourceType = MusicSourceType.KUGOU_MUSIC,
+    val activeKind: SpatialSearchKind = SpatialSearchKind.SONG,
+    val isSearching: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val errorMessage: String? = null,
+    val songs: List<TrackItem> = emptyList(),
+    val albums: List<PlaylistTile> = emptyList(),
+    val playlists: List<PlaylistTile> = emptyList(),
+    val totalCount: Int? = null,
+    val hasMore: Boolean = false,
+    val page: Int = 1,
+    val recentQueries: List<String> = emptyList(),
+)
+
+data class ArtistProfileData(
+    val artistName: String,
+    val artistId: String = "",
+    val sourceType: MusicSourceType,
+    val avatarUrl: String? = null,
+    val description: String = "",
+    val aliases: List<String> = emptyList(),
+    val trackCount: Int = 0,
+    val albumCount: Int = 0,
+    val topSongs: List<TrackItem> = emptyList(),
+    val albums: List<PlaylistTile> = emptyList(),
+    val allSongs: List<TrackItem> = emptyList(),
+    val originLabel: String = "书库",
+    val accentColorHex: Long = 0xFF5F5F62,
+)
 
 data class PlaylistTile(
     val id: String,
@@ -182,8 +226,21 @@ data class PlaylistTile(
     val accentColorHex: Long = 0xFF70D6FF,
     val isFeaturedFrontLayer: Boolean = false,
     val isToplist: Boolean = false,
+    val isAlbum: Boolean = false,
+    val albumArtist: String = "",
+    val releaseYear: String = "",
     val preloadedTracks: List<TrackItem> = emptyList(),
-)
+) {
+    fun isAlbumCollection(): Boolean =
+        isAlbum ||
+            id.startsWith("kg_album_") ||
+            id.startsWith("qq_album_") ||
+            id.startsWith("ncm_album_") ||
+            id.startsWith("artist_album_") ||
+            id.startsWith("album_") ||
+            id.startsWith("fn_album_") ||
+            id.startsWith("ytm_album_")
+}
 
 enum class QrLoginPlatform(val displayName: String) {
     QQ("QQ 音乐"),
@@ -249,7 +306,7 @@ enum class FoliaVisualizerMode(
     TUNE("tune", "调谐", "复古像素字符画场景与节拍小人陪伴", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
     SONNET("sonnet", "商籁", "短线边框与镂空巨字轮番铺开如翻动诗稿", supportsSpatialLayerSplit = true, clipsToShapedCanvasInStereo = true),
     TEMPERA("tempera", "凝彩", "成片色块与细密网点重组，字压色块翻出反色", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
-    LUMIERE("lumiere", "绘光", "体积光穿过烟雾与浮尘，逐词照亮蚀刻", supportsSpatialLayerSplit = true, clipsToShapedCanvasInStereo = true),
+    LUMIERE("lumiere", "绘光", "体积光穿过烟雾与浮尘，逐词照亮蚀刻", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
     HANABI("hanabi", "花火", "夜空烟火绽放与星屑光晕", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
     MACHI("machi", "町景", "霓虹雨夜街景与景深运镜", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
     NEBBIA("nebbia", "雾笺", "细雨薄雾与手写笔触流动", supportsSpatialLayerSplit = false, clipsToShapedCanvasInStereo = true),
@@ -996,8 +1053,12 @@ data class PlayerUiState(
     val expandedTile: PlaylistTile? = null,
     val expandedTileTracks: List<TrackItem> = emptyList(),
     val isLoadingExpandedTile: Boolean = false,
+    val activeArtistProfile: ArtistProfileData? = null,
+    val isLoadingArtistProfile: Boolean = false,
+    val artistAlbumFilterQuery: String = "",
+    val artistShowingAllSongs: Boolean = false,
+    val searchPanel: SpatialSearchPanelState = SpatialSearchPanelState(),
     val playingSourceTile: PlaylistTile? = null,
-    val pinnedTiles: List<PlaylistTile> = emptyList(),
     val customPlaylists: List<CustomUserPlaylist> = emptyList(),
     val likedTracks: List<TrackItem> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),

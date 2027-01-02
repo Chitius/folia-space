@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -263,6 +264,7 @@ internal fun FoliaNowPlayingCapsule(
                 when {
                     onArtistClick != null -> {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -287,6 +289,7 @@ internal fun FoliaNowPlayingCapsule(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
+                                        .widthIn(max = if (showLiveLyricRow) 210.dp else 132.dp)
                                         .clip(CircleShape)
                                         .spatialHoverEffect()
                                         .clickable(onClick = onArtistClick)

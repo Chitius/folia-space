@@ -747,11 +747,20 @@ class FnMusicStandaloneClient {
                     .ifEmpty { if (isAlbum) "未命名专辑" else "未命名歌单" }
                 val trackCount = parsePositiveCount(item, "trackCount", "track_total", "songCount", "trackTotal")
                 val coverUrl = buildCoverUrl(cfg, item.optScalarString("coverId"))
+                val albumArtists = if (isAlbum) parseArtistsString(item.optJSONArray("artists")) else ""
+                val releaseYear = if (isAlbum) {
+                    Regex("""(19\d{2}|20\d{2})""").find(
+                        item.optScalarString("releaseDate")
+                            .ifEmpty { item.optScalarString("publishTime") }
+                            .ifEmpty { item.optScalarString("year") },
+                    )?.value.orEmpty()
+                } else {
+                    ""
+                }
                 val subtitle = if (isAlbum) {
-                    val artists = parseArtistsString(item.optJSONArray("artists"))
                     when {
-                        artists.isNotEmpty() && trackCount > 0 -> "$artists · $trackCount 首"
-                        artists.isNotEmpty() -> artists
+                        albumArtists.isNotEmpty() && trackCount > 0 -> "$albumArtists · $trackCount 首"
+                        albumArtists.isNotEmpty() -> albumArtists
                         trackCount > 0 -> "飞牛专辑 · $trackCount 首"
                         else -> "飞牛专辑"
                     }
@@ -774,6 +783,9 @@ class FnMusicStandaloneClient {
                         trackCount = trackCount,
                         accentColorHex = ACCENT_COLORS[accentIndex],
                         isFeaturedFrontLayer = !isAlbum && i < 2,
+                        isAlbum = isAlbum,
+                        albumArtist = albumArtists,
+                        releaseYear = releaseYear,
                     ),
                 )
             }

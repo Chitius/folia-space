@@ -247,8 +247,8 @@ internal object StageSceneGeometry {
         if (!isSpatialSplitEffective) return true
         val fullFieldClip = com.example.foliaspatial.p7f3a9c12.ui.web.visualizerClipsToShapedCanvasInStereo(modeId)
         if (!fullFieldClip) return false
-        // Soft-overflow volumetric bloom styles (`lumiere`, `fume`) intentionally feather past the rim in stereo.
-        return modeId != "lumiere" && modeId != "fume"
+        // Soft-overflow volumetric bloom style (`fume`) intentionally feathers past the rim in stereo.
+        return modeId != "fume"
     }
 
     /**

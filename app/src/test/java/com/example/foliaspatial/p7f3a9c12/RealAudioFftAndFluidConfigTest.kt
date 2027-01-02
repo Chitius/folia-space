@@ -145,9 +145,9 @@ class RealAudioFftAndFluidConfigTest {
         assertFalse(FoliaVisualizerMode.METAPHOR.supportsSpatialLayerSplit)
         assertFalse(FoliaVisualizerMode.TUNE.supportsSpatialLayerSplit)
 
-        // Default LUMIERE + 10 framed/extruded modes enable true 3-plane XR stereo lyric elevation.
-        // HANABI stays unified 2D (supportsSpatialLayerSplit = false) to avoid awkward stereo edge truncation.
-        assertTrue(FoliaVisualizerMode.LUMIERE.supportsSpatialLayerSplit)
+        // LUMIERE & HANABI stay unified 2D (supportsSpatialLayerSplit = false) while the 10 framed/extruded
+        // modes enable true 3-plane XR stereo lyric elevation.
+        assertFalse(FoliaVisualizerMode.LUMIERE.supportsSpatialLayerSplit)
         assertTrue(FoliaVisualizerMode.TILT.supportsSpatialLayerSplit)
         assertFalse(FoliaVisualizerMode.HANABI.supportsSpatialLayerSplit)
         assertFalse(SpatialVisualConfig(visualizerMode = FoliaVisualizerMode.HANABI).isSpatialSplitEffective())
@@ -164,14 +164,15 @@ class RealAudioFftAndFluidConfigTest {
         val defaultCfg = SpatialVisualConfig()
         assertTrue(defaultCfg.spatialLayeredStage)
         assertEquals(24f, defaultCfg.zDepthDp, 0.01f)
-        // Default visualizer is LUMIERE -> 3-plane stereo split is ON by default!
-        assertTrue(defaultCfg.isSpatialSplitEffective())
+        // Default visualizer is LUMIERE -> stereo split is disabled specifically for LUMIERE,
+        // while MONET / PENDOLO / etc. activate 3-plane stereo split by default.
+        assertFalse(defaultCfg.isSpatialSplitEffective())
         assertTrue(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.MONET).isSpatialSplitEffective())
         assertTrue(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.PENDOLO).isSpatialSplitEffective())
         assertFalse(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.TEMPERA).isSpatialSplitEffective())
         assertFalse(FoliaVisualizerMode.TEMPERA.supportsSpatialLayerSplit)
         assertFalse(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.MACHI).isSpatialSplitEffective())
-        assertFalse(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.LUMIERE, spatialLayeredStage = false).isSpatialSplitEffective())
+        assertFalse(defaultCfg.copy(visualizerMode = FoliaVisualizerMode.MONET, spatialLayeredStage = false).isSpatialSplitEffective())
 
         val splitCfg = JSONObject(
             FoliaWebPayloadBuilder.buildConfigJson(
